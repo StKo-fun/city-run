@@ -44,7 +44,23 @@ namespace MinatoTag
 
         private void LateUpdate()
         {
-            if (_overviewMode || target == null) return;
+            if (_overviewMode)
+            {
+                float t = Time.unscaledTime * 0.12f;
+                Vector3 towerCenter = new Vector3(-70f, 115f, -490f);
+                float radius = 340f;
+                Vector3 camPos = new Vector3(
+                    towerCenter.x + Mathf.Sin(t) * radius,
+                    195f + Mathf.Sin(t * 1.4f) * 20f,
+                    towerCenter.z + Mathf.Cos(t) * radius
+                );
+                transform.position = camPos;
+                transform.LookAt(new Vector3(-20f, 75f, -240f), Vector3.up);
+                if (_cam != null) _cam.fieldOfView = 58f;
+                return;
+            }
+
+            if (target == null) return;
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
 
@@ -57,14 +73,20 @@ namespace MinatoTag
             if (Time.unscaledTime - _lastDragTime > 1.2f && target.CurrentSpeedMetersPerSec > 2.5f)
             {
                 float targetYaw = target.transform.eulerAngles.y;
-                float alignRate = target.IsRiding ? 2.4f : 1.0f;
+                float alignRate = target.IsRiding || target.IsFlying ? 2.4f : 1.0f;
                 _yaw = Mathf.LerpAngle(_yaw, targetYaw, 1f - Mathf.Exp(-alignRate * dt));
             }
 
             float desiredDist = 7.2f;
             float desiredHeight = 2.4f;
             float desiredFov = 58f;
-            if (target.CurrentVehicle != null)
+            if (target.IsFlying)
+            {
+                desiredDist = 10.6f;
+                desiredHeight = 2.9f;
+                desiredFov = 68f;
+            }
+            else if (target.CurrentVehicle != null)
             {
                 if (target.CurrentVehicle.kind == VehicleKind.Car)
                 {
@@ -79,16 +101,21 @@ namespace MinatoTag
                     desiredFov = 62f;
                 }
             }
-            if (!target.IsGrounded && target.transform.position.y > 12f)
+            else if (!target.IsGrounded && target.transform.position.y > 12f)
             {
-                desiredDist += 2.6f;
+                desiredDist += 2.4f;
+            }
+
+            if (target.IsDashing)
+            {
+                desiredFov += 7f;
             }
 
             _currentDist = Mathf.Lerp(_currentDist, desiredDist, 1f - Mathf.Exp(-6f * dt));
             _currentHeight = Mathf.Lerp(_currentHeight, desiredHeight, 1f - Mathf.Exp(-6f * dt));
             if (_cam != null)
             {
-                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, desiredFov, 1f - Mathf.Exp(-5f * dt));
+                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, desiredFov, 1f - Mathf.Exp(-6f * dt));
             }
 
             Vector3 focus = target.transform.position + Vector3.up * _currentHeight;

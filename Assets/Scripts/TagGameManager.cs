@@ -23,8 +23,8 @@ namespace MinatoTag
 
         [Header("Game Rules")]
         public float surviveDuration = 90f;
-        public int targetCars = 14;
-        public int targetBicycles = 18;
+        public int targetCars = 16;
+        public int targetBicycles = 20;
         public int targetOniCount = 3;
 
         private PlayerTagController _player;
@@ -34,6 +34,7 @@ namespace MinatoTag
         private readonly List<Vector3> _carSpawns = new List<Vector3>();
         private readonly List<Vector3> _bikeSpawns = new List<Vector3>();
         private Vector3 _playerSpawn;
+        private Quaternion _playerSpawnRot = Quaternion.identity;
 
         private GameState _state = GameState.Title;
         private float _remainingTime;
@@ -95,7 +96,7 @@ namespace MinatoTag
             _remainingTime = surviveDuration;
             _peakAltitude = _playerSpawn.y;
 
-            _player.ResetState(_playerSpawn);
+            _player.ResetState(_playerSpawn, _playerSpawnRot);
             _player.SetPlaying(true);
 
             RepositionVehicles();
@@ -144,10 +145,18 @@ namespace MinatoTag
 
         private void SetupPlayer()
         {
-            _playerSpawn = FindValidRoadSpot(new Vector2(30f, -490f), 2.0f, 35f);
+            // Spawn on a real Road_Chunk street facing Tokyo Tower
+            _playerSpawn = FindValidRoadSpot(new Vector2(125f, -355f), 2.8f, 65f);
+            Vector3 toTower = new Vector3(-70f, _playerSpawn.y, -490f) - _playerSpawn;
+            toTower.y = 0f;
+            if (toTower.sqrMagnitude > 1f)
+            {
+                _playerSpawnRot = Quaternion.LookRotation(toTower.normalized, Vector3.up);
+            }
 
             GameObject pGo = new GameObject("Player");
             pGo.transform.position = _playerSpawn;
+            pGo.transform.rotation = _playerSpawnRot;
             pGo.AddComponent<CharacterController>();
             _player = pGo.AddComponent<PlayerTagController>();
 
@@ -168,47 +177,49 @@ namespace MinatoTag
 
             Color[] carColors = new Color[]
             {
-                new Color(0.96f, 0.78f, 0.10f), // Tokyo Taxi Yellow
-                new Color(0.95f, 0.96f, 0.98f), // Pearl White
-                new Color(0.14f, 0.45f, 0.92f), // Sport Blue
-                new Color(0.94f, 0.34f, 0.12f), // Sunset Orange
-                new Color(0.75f, 0.78f, 0.82f), // Silver
-                new Color(0.18f, 0.72f, 0.56f), // Mint
+                new Color(0.98f, 0.80f, 0.12f), // Tokyo Taxi Yellow
+                new Color(0.14f, 0.68f, 0.98f), // Sky Cyan
+                new Color(0.95f, 0.28f, 0.24f), // Coral Red
+                new Color(0.98f, 0.48f, 0.14f), // Sunny Orange
+                new Color(0.20f, 0.84f, 0.56f), // Fresh Mint
+                new Color(0.22f, 0.48f, 0.96f), // Sport Blue
+                new Color(0.96f, 0.97f, 0.99f), // Pearl White
+                new Color(0.68f, 0.44f, 0.96f), // Neon Lavender
             };
 
-            // Guarantee 1 car and 1 bicycle right near player start
-            Vector3 nearCar = FindValidRoadSpot(new Vector2(_playerSpawn.x + 16f, _playerSpawn.z + 10f), 2.4f, 25f);
-            Vector3 nearBike = FindValidRoadSpot(new Vector2(_playerSpawn.x - 10f, _playerSpawn.z + 8f), 1.3f, 20f);
+            // Guarantee 1 car and 1 bicycle near player start on real road
+            Vector3 nearCar = FindValidRoadSpot(new Vector2(_playerSpawn.x + 12f, _playerSpawn.z + 10f), 2.5f, 35f);
+            Vector3 nearBike = FindValidRoadSpot(new Vector2(_playerSpawn.x - 10f, _playerSpawn.z + 8f), 1.4f, 30f);
             _carSpawns.Add(nearCar);
             _bikeSpawns.Add(nearBike);
 
             System.Random rng = new System.Random(2025);
-            for (int attempt = 0; attempt < 220 && _carSpawns.Count < targetCars; attempt++)
+            for (int attempt = 0; attempt < 340 && _carSpawns.Count < targetCars; attempt++)
             {
                 Vector2 candidate = new Vector2(
-                    Mathf.Lerp(-460f, 440f, (float)rng.NextDouble()),
-                    Mathf.Lerp(-520f, 520f, (float)rng.NextDouble())
+                    Mathf.Lerp(-680f, 660f, (float)rng.NextDouble()),
+                    Mathf.Lerp(-700f, 700f, (float)rng.NextDouble())
                 );
                 Vector3 hitPos;
-                if (TryFindRoadSurface(candidate, 2.4f, out hitPos))
+                if (TryFindRoadSurface(candidate, 2.5f, out hitPos))
                 {
-                    if (!TooClose(hitPos, _carSpawns, 28f))
+                    if (!TooClose(hitPos, _carSpawns, 30f))
                     {
                         _carSpawns.Add(hitPos);
                     }
                 }
             }
 
-            for (int attempt = 0; attempt < 260 && _bikeSpawns.Count < targetBicycles; attempt++)
+            for (int attempt = 0; attempt < 400 && _bikeSpawns.Count < targetBicycles; attempt++)
             {
                 Vector2 candidate = new Vector2(
-                    Mathf.Lerp(-480f, 460f, (float)rng.NextDouble()),
-                    Mathf.Lerp(-540f, 540f, (float)rng.NextDouble())
+                    Mathf.Lerp(-680f, 660f, (float)rng.NextDouble()),
+                    Mathf.Lerp(-700f, 700f, (float)rng.NextDouble())
                 );
                 Vector3 hitPos;
-                if (TryFindRoadSurface(candidate, 1.3f, out hitPos))
+                if (TryFindRoadSurface(candidate, 1.4f, out hitPos))
                 {
-                    if (!TooClose(hitPos, _bikeSpawns, 20f) && !TooClose(hitPos, _carSpawns, 6f))
+                    if (!TooClose(hitPos, _bikeSpawns, 22f) && !TooClose(hitPos, _carSpawns, 6f))
                     {
                         _bikeSpawns.Add(hitPos);
                     }
@@ -251,7 +262,7 @@ namespace MinatoTag
                 vm.controllerRadius = 0.52f;
                 vm.controllerHeight = 1.45f;
                 vm.visualTiltAngle = 18f;
-                vm.SetBodyColor(i % 2 == 0 ? new Color(0.14f, 0.78f, 0.56f) : new Color(0.95f, 0.38f, 0.22f));
+                vm.SetBodyColor(i % 2 == 0 ? new Color(0.16f, 0.84f, 0.58f) : new Color(0.98f, 0.42f, 0.22f));
                 AllVehicles.Add(vm);
             }
         }
@@ -295,7 +306,7 @@ namespace MinatoTag
             for (int i = 0; i < targetOniCount; i++)
             {
                 Vector2 targetXZ = new Vector2(_playerSpawn.x, _playerSpawn.z) + offsets[i % offsets.Length];
-                Vector3 pos = FindValidRoadSpot(targetXZ, 1.5f, 40f);
+                Vector3 pos = FindValidRoadSpot(targetXZ, 1.5f, 50f);
                 GameObject oniGo = new GameObject("Oni_" + i);
                 oniGo.transform.position = pos;
                 OniChaser oni = oniGo.AddComponent<OniChaser>();
@@ -323,7 +334,7 @@ namespace MinatoTag
             {
                 if (_oniList[i] == null) continue;
                 Vector2 targetXZ = new Vector2(_playerSpawn.x, _playerSpawn.z) + offsets[i % offsets.Length];
-                _oniList[i].transform.position = FindValidRoadSpot(targetXZ, 1.5f, 40f);
+                _oniList[i].transform.position = FindValidRoadSpot(targetXZ, 1.5f, 50f);
                 _oniList[i].SetActive(true);
             }
         }
@@ -335,9 +346,9 @@ namespace MinatoTag
 
             for (float r = 6f; r <= searchRadius; r += 6f)
             {
-                for (int a = 0; a < 12; a++)
+                for (int a = 0; a < 16; a++)
                 {
-                    float rad = (a / 12f) * Mathf.PI * 2f;
+                    float rad = (a / 16f) * Mathf.PI * 2f;
                     Vector2 testXZ = centerXZ + new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * r;
                     if (TryFindRoadSurface(testXZ, clearRadius, out hitPos)) return hitPos;
                 }
@@ -347,10 +358,19 @@ namespace MinatoTag
 
         private bool TryFindRoadSurface(Vector2 xz, float clearRadius, out Vector3 worldPos)
         {
-            RaycastHit hit;
-            if (Physics.Raycast(new Vector3(xz.x, 220f, xz.y), Vector3.down, out hit, 260f, 1 << 7, QueryTriggerInteraction.Ignore))
+            RaycastHit[] hits = Physics.RaycastAll(new Vector3(xz.x, 220f, xz.y), Vector3.down, 260f, 1 << 7, QueryTriggerInteraction.Ignore);
+            float bestRoadY = -999f;
+            for (int i = 0; i < hits.Length; i++)
             {
-                Vector3 candidate = hit.point + Vector3.up * 0.05f;
+                if (hits[i].collider.name.StartsWith("Road_") && hits[i].point.y > bestRoadY)
+                {
+                    bestRoadY = hits[i].point.y;
+                }
+            }
+
+            if (bestRoadY > -900f)
+            {
+                Vector3 candidate = new Vector3(xz.x, bestRoadY + 0.05f, xz.y);
                 if (!Physics.CheckSphere(candidate + Vector3.up * (clearRadius + 0.35f), clearRadius, 1 << 6, QueryTriggerInteraction.Ignore))
                 {
                     worldPos = candidate;

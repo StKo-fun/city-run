@@ -10,6 +10,9 @@ namespace MinatoTag
         private AudioSource _source;
         private AudioClip _jumpClip;
         private AudioClip _superJumpClip;
+        private AudioClip _dashClip;
+        private AudioClip _flyStartClip;
+        private AudioClip _flyEndClip;
         private AudioClip _mountClip;
         private AudioClip _exitClip;
         private AudioClip _alertClip;
@@ -34,6 +37,9 @@ namespace MinatoTag
             {
                 _jumpClip = BuildChirp("SFX_Jump", 0.14f, 260f, 520f, 0.25f);
                 _superJumpClip = BuildSuperJump("SFX_SuperJump", 0.55f);
+                _dashClip = BuildChirp("SFX_Dash", 0.16f, 680f, 290f, 0.28f);
+                _flyStartClip = BuildArpeggio("SFX_FlyStart", new float[] { 440f, 587.33f, 783.99f, 987.77f }, 0.34f);
+                _flyEndClip = BuildTwoTone("SFX_FlyEnd", 587.33f, 392f, 0.20f);
                 _mountClip = BuildTwoTone("SFX_Mount", 440f, 660f, 0.18f);
                 _exitClip = BuildTwoTone("SFX_Exit", 520f, 330f, 0.16f);
                 _alertClip = BuildChirp("SFX_Alert", 0.10f, 880f, 760f, 0.16f);
@@ -48,6 +54,9 @@ namespace MinatoTag
 
         public void PlayJump() { Play(_jumpClip, 0.65f); }
         public void PlaySuperJump() { Play(_superJumpClip, 0.85f); }
+        public void PlayDash() { Play(_dashClip, 0.72f); }
+        public void PlayFlyStart() { Play(_flyStartClip, 0.78f); }
+        public void PlayFlyEnd() { Play(_flyEndClip, 0.55f); }
         public void PlayMount() { Play(_mountClip, 0.7f); }
         public void PlayExit() { Play(_exitClip, 0.65f); }
         public void PlayWin() { Play(_winClip, 0.8f); }

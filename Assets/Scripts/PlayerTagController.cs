@@ -7,8 +7,8 @@ namespace MinatoTag
     public class PlayerTagController : MonoBehaviour
     {
         [Header("On-Foot Movement")]
-        public float walkSpeed = 8.5f;
-        public float normalJumpVelocity = 8.2f;
+        public float walkSpeed = 9.0f;
+        public float normalJumpVelocity = 8.5f;
         public float gravity = -22.0f;
 
         [Header("15s Super Jump")]
@@ -16,9 +16,22 @@ namespace MinatoTag
         public float superJumpVerticalVelocity = 34.5f;
         public float superJumpForwardBoost = 12.0f;
 
+        [Header("2s Dash")]
+        public float dashCooldown = 2.0f;
+        public float dashDuration = 0.26f;
+        public float dashSpeed = 26.0f;
+        public float vehicleBoostDuration = 0.45f;
+        public float vehicleBoostBonus = 14.0f;
+
+        [Header("20s Flight (5s Active)")]
+        public float flightCooldown = 20.0f;
+        public float flightDuration = 5.0f;
+        public float flightSpeed = 23.0f;
+        public float flightAscendSpeed = 13.0f;
+
         [Header("City Playable Bounds")]
-        public Vector2 boundsMin = new Vector2(-580f, -620f);
-        public Vector2 boundsMax = new Vector2(560f, 620f);
+        public Vector2 boundsMin = new Vector2(-840f, -820f);
+        public Vector2 boundsMax = new Vector2(820f, 880f);
 
         private CharacterController _cc;
         private Transform _runnerVisual;
@@ -30,32 +43,76 @@ namespace MinatoTag
         private float _forwardSpeed;
         private float _verticalVelocity;
         private Vector3 _airHorizontalVelocity;
+
         private float _superJumpTimer;
+        private float _dashCooldownTimer;
+        private float _dashActiveTimer;
+        private Vector3 _dashDir;
+
+        private float _flightCooldownTimer;
+        private float _flightActiveTimer;
+        private bool _wasFlying;
+
         private float _walkCycle;
+        private Vector3 _lastSafeExteriorPos;
+        private bool _hasSafePos;
 
         private Vector2 _touchMove;
         private bool _jumpQueued;
+        private bool _jumpHeld;
         private bool _superJumpQueued;
+        private bool _dashQueued;
+        private bool _flyQueued;
         private bool _toggleVehicleQueued;
         private bool _isPlaying;
 
         private ParticleSystem _jumpVfx;
+        private ParticleSystem _dashVfx;
+        private ParticleSystem _flyVfx;
 
         public bool IsRiding => _currentVehicle != null;
         public VehicleMount CurrentVehicle => _currentVehicle;
         public VehicleMount NearestMountable => _nearestVehicle;
-        public float CurrentSpeedMetersPerSec => IsRiding ? Mathf.Abs(_forwardSpeed) : new Vector3(_cc.velocity.x, 0f, _cc.velocity.z).magnitude;
+        public bool IsGrounded => _cc != null && _cc.isGrounded;
+
+        public float CurrentSpeedMetersPerSec => IsRiding
+            ? Mathf.Abs(_forwardSpeed)
+            : new Vector3(_cc.velocity.x, 0f, _cc.velocity.z).magnitude;
+
         public float SuperJumpCooldownRemaining => _superJumpTimer;
         public float SuperJumpReadyRatio => superJumpCooldown <= 0f ? 1f : 1f - Mathf.Clamp01(_superJumpTimer / superJumpCooldown);
         public bool IsSuperJumpReady => _superJumpTimer <= 0.01f;
-        public bool IsGrounded => _cc != null && _cc.isGrounded;
-        public string CurrentModeLabel => _currentVehicle == null ? "FOOT" : (_currentVehicle.kind == VehicleKind.Car ? "CAR" : "BIKE");
+
+        public bool IsDashing => _dashActiveTimer > 0f;
+        public float DashCooldownRemaining => _dashCooldownTimer;
+        public float DashReadyRatio => dashCooldown <= 0f ? 1f : 1f - Mathf.Clamp01(_dashCooldownTimer / dashCooldown);
+        public bool IsDashReady => _dashCooldownTimer <= 0.01f;
+
+        public bool IsFlying => _flightActiveTimer > 0f;
+        public float FlightTimeRemaining => _flightActiveTimer;
+        public float FlightCooldownRemaining => _flightCooldownTimer;
+        public float FlightReadyRatio => flightCooldown <= 0f ? 1f : 1f - Mathf.Clamp01(_flightCooldownTimer / flightCooldown);
+        public bool IsFlightReady => !IsFlying && _flightCooldownTimer <= 0.01f;
+
+        public bool IsNearBoundary =>
+            transform.position.x <= boundsMin.x + 6f || transform.position.x >= boundsMax.x - 6f ||
+            transform.position.z <= boundsMin.y + 6f || transform.position.z >= boundsMax.y - 6f;
+
+        public string CurrentModeLabel
+        {
+            get
+            {
+                if (IsFlying) return "FLY";
+                if (_currentVehicle == null) return "FOOT";
+                return _currentVehicle.kind == VehicleKind.Car ? "CAR" : "BIKE";
+            }
+        }
 
         private void Awake()
         {
             _cc = GetComponent<CharacterController>();
             ConfigureFootCollider();
-            SetupJumpVFX();
+            SetupVFX();
         }
 
         public void BindRunnerVisual(GameObject runnerObj)
@@ -82,12 +139,16 @@ namespace MinatoTag
             {
                 _touchMove = Vector2.zero;
                 _jumpQueued = false;
+                _jumpHeld = false;
                 _superJumpQueued = false;
+                _dashQueued = false;
+                _flyQueued = false;
                 _toggleVehicleQueued = false;
+                if (_flyVfx != null && _flyVfx.isPlaying) _flyVfx.Stop();
             }
         }
 
-        public void ResetState(Vector3 spawnPos)
+        public void ResetState(Vector3 spawnPos, Quaternion? initialRot = null)
         {
             if (_currentVehicle != null)
             {
@@ -95,21 +156,34 @@ namespace MinatoTag
             }
             _cc.enabled = false;
             transform.position = spawnPos;
-            transform.rotation = Quaternion.identity;
+            transform.rotation = initialRot.HasValue ? initialRot.Value : Quaternion.identity;
             _cc.enabled = true;
 
             _forwardSpeed = 0f;
             _verticalVelocity = 0f;
             _airHorizontalVelocity = Vector3.zero;
             _superJumpTimer = 0f;
+            _dashCooldownTimer = 0f;
+            _dashActiveTimer = 0f;
+            _flightCooldownTimer = 0f;
+            _flightActiveTimer = 0f;
+            _wasFlying = false;
             _touchMove = Vector2.zero;
+            _jumpHeld = false;
+            _lastSafeExteriorPos = spawnPos;
+            _hasSafePos = true;
+            if (_flyVfx != null && _flyVfx.isPlaying) _flyVfx.Stop();
+
             ConfigureFootCollider();
             ResetLimbs();
         }
 
         public void SetTouchMove(Vector2 move) { _touchMove = Vector2.ClampMagnitude(move, 1f); }
         public void RequestJump() { _jumpQueued = true; }
+        public void SetJumpHeld(bool held) { _jumpHeld = held; }
         public void RequestSuperJump() { _superJumpQueued = true; }
+        public void RequestDash() { _dashQueued = true; }
+        public void RequestFly() { _flyQueued = true; }
         public void RequestToggleVehicle() { _toggleVehicleQueued = true; }
 
         private void Update()
@@ -121,9 +195,20 @@ namespace MinatoTag
             }
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
-            if (_superJumpTimer > 0f)
+            if (_superJumpTimer > 0f) _superJumpTimer = Mathf.Max(0f, _superJumpTimer - dt);
+            if (_dashCooldownTimer > 0f) _dashCooldownTimer = Mathf.Max(0f, _dashCooldownTimer - dt);
+            if (_dashActiveTimer > 0f) _dashActiveTimer = Mathf.Max(0f, _dashActiveTimer - dt);
+            if (_flightCooldownTimer > 0f) _flightCooldownTimer = Mathf.Max(0f, _flightCooldownTimer - dt);
+
+            if (_flightActiveTimer > 0f)
             {
-                _superJumpTimer = Mathf.Max(0f, _superJumpTimer - dt);
+                _flightActiveTimer = Mathf.Max(0f, _flightActiveTimer - dt);
+                if (_flightActiveTimer <= 0f && _wasFlying)
+                {
+                    _wasFlying = false;
+                    if (_flyVfx != null && _flyVfx.isPlaying) _flyVfx.Stop();
+                    if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayFlyEnd();
+                }
             }
 
             ReadKeyboardInputs();
@@ -136,7 +221,7 @@ namespace MinatoTag
                 {
                     DismountVehicle(true);
                 }
-                else if (_nearestVehicle != null)
+                else if (_nearestVehicle != null && !IsFlying)
                 {
                     MountVehicle(_nearestVehicle);
                 }
@@ -144,13 +229,29 @@ namespace MinatoTag
 
             Vector2 moveInput = GetCombinedMoveInput();
 
+            if (_flyQueued)
+            {
+                _flyQueued = false;
+                TryStartFlight();
+            }
+
             if (_superJumpQueued)
             {
                 _superJumpQueued = false;
                 TrySuperJump(moveInput);
             }
 
-            if (_currentVehicle != null)
+            if (_dashQueued)
+            {
+                _dashQueued = false;
+                TryDash(moveInput);
+            }
+
+            if (IsFlying)
+            {
+                UpdateFlightMovement(moveInput, dt);
+            }
+            else if (_currentVehicle != null)
             {
                 UpdateVehicleMovement(moveInput, dt);
             }
@@ -161,6 +262,7 @@ namespace MinatoTag
 
             _jumpQueued = false;
             ClampToCityArena();
+            GuardAgainstInteriorTrap();
         }
 
         private void ReadKeyboardInputs()
@@ -169,8 +271,10 @@ namespace MinatoTag
             if (kb == null) return;
 
             if (kb.spaceKey.wasPressedThisFrame) _jumpQueued = true;
-            if (kb.leftShiftKey.wasPressedThisFrame || kb.qKey.wasPressedThisFrame) _superJumpQueued = true;
-            if (kb.eKey.wasPressedThisFrame || kb.fKey.wasPressedThisFrame) _toggleVehicleQueued = true;
+            if (kb.leftShiftKey.wasPressedThisFrame) _superJumpQueued = true;
+            if (kb.qKey.wasPressedThisFrame || kb.leftCtrlKey.wasPressedThisFrame) _dashQueued = true;
+            if (kb.fKey.wasPressedThisFrame) _flyQueued = true;
+            if (kb.eKey.wasPressedThisFrame) _toggleVehicleQueued = true;
         }
 
         private Vector2 GetCombinedMoveInput()
@@ -200,13 +304,22 @@ namespace MinatoTag
             if (right.sqrMagnitude < 0.001f) right = Vector3.right;
             fwd.Normalize();
             right.Normalize();
-            return (fwd * input.y + right * input.x);
+            return fwd * input.y + right * input.x;
         }
 
         private void UpdateFootMovement(Vector2 moveInput, float dt)
         {
             Vector3 desiredDir = GetCameraRelativeDirection(moveInput);
-            if (_cc.isGrounded)
+            if (_dashActiveTimer > 0f)
+            {
+                _airHorizontalVelocity = _dashDir * dashSpeed;
+                _verticalVelocity = Mathf.Max(_verticalVelocity, -2.5f);
+                if (_dashDir.sqrMagnitude > 0.01f)
+                {
+                    transform.rotation = Quaternion.LookRotation(_dashDir, Vector3.up);
+                }
+            }
+            else if (_cc.isGrounded)
             {
                 if (_verticalVelocity < 0f) _verticalVelocity = -3.0f;
 
@@ -217,19 +330,19 @@ namespace MinatoTag
                 }
 
                 Vector3 targetHoriz = desiredDir * walkSpeed;
-                _airHorizontalVelocity = Vector3.MoveTowards(_airHorizontalVelocity, targetHoriz, 48f * dt);
+                _airHorizontalVelocity = Vector3.MoveTowards(_airHorizontalVelocity, targetHoriz, 52f * dt);
             }
             else
             {
                 Vector3 airControl = desiredDir * walkSpeed;
-                float controlRate = _airHorizontalVelocity.magnitude > walkSpeed + 1f ? 9f : 22f;
+                float controlRate = _airHorizontalVelocity.magnitude > walkSpeed + 1f ? 9f : 24f;
                 _airHorizontalVelocity = Vector3.MoveTowards(_airHorizontalVelocity, airControl, controlRate * dt);
             }
 
-            if (desiredDir.sqrMagnitude > 0.01f)
+            if (_dashActiveTimer <= 0f && desiredDir.sqrMagnitude > 0.01f)
             {
                 Quaternion targetRot = Quaternion.LookRotation(desiredDir, Vector3.up);
-                transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, 720f * dt);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, 760f * dt);
             }
 
             _verticalVelocity += gravity * dt;
@@ -239,10 +352,58 @@ namespace MinatoTag
             AnimateRunnerLimbs(_airHorizontalVelocity.magnitude, _cc.isGrounded, dt);
         }
 
+        private void UpdateFlightMovement(Vector2 moveInput, float dt)
+        {
+            Vector3 desiredDir = GetCameraRelativeDirection(moveInput);
+            float activeSpeed = _dashActiveTimer > 0f ? Mathf.Max(flightSpeed + 10f, dashSpeed + 6f) : flightSpeed;
+
+            Vector3 targetVel = _dashActiveTimer > 0f ? (_dashDir * activeSpeed) : (desiredDir * activeSpeed);
+            _airHorizontalVelocity = Vector3.MoveTowards(_airHorizontalVelocity, targetVel, 46f * dt);
+
+            float targetVert = 1.6f; // Gentle hover buoyancy
+            Keyboard kb = Keyboard.current;
+            bool kbSpace = kb != null && kb.spaceKey.isPressed;
+            bool kbDown = kb != null && (kb.cKey.isPressed || kb.xKey.isPressed);
+            if (_jumpHeld || kbSpace)
+            {
+                targetVert = flightAscendSpeed;
+            }
+            else if (kbDown)
+            {
+                targetVert = -11.0f;
+            }
+            else if (moveInput.sqrMagnitude > 0.08f && Camera.main != null)
+            {
+                float pitchY = Camera.main.transform.forward.y;
+                targetVert = Mathf.Clamp(pitchY * 14f + 1.5f, -6f, 10f);
+            }
+
+            // Initial upward lift during first 0.45s of activation
+            if (flightDuration - _flightActiveTimer < 0.45f)
+            {
+                targetVert = Mathf.Max(targetVert, 11.5f);
+            }
+
+            _verticalVelocity = Mathf.MoveTowards(_verticalVelocity, targetVert, 34f * dt);
+
+            if (desiredDir.sqrMagnitude > 0.01f)
+            {
+                Quaternion targetRot = Quaternion.LookRotation(desiredDir, Vector3.up);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, 540f * dt);
+            }
+
+            Vector3 motion = (_airHorizontalVelocity + Vector3.up * _verticalVelocity) * dt;
+            _cc.Move(motion);
+            AnimateFlyLimbs(dt);
+        }
+
         private void UpdateVehicleMovement(Vector2 moveInput, float dt)
         {
             VehicleMount v = _currentVehicle;
             Vector3 desiredDir = GetCameraRelativeDirection(moveInput);
+
+            float boostExtra = _dashActiveTimer > 0f ? vehicleBoostBonus : 0f;
+            float topSpeed = v.maxSpeed + boostExtra;
 
             float steerSignal = 0f;
             if (desiredDir.sqrMagnitude > 0.02f)
@@ -258,16 +419,33 @@ namespace MinatoTag
                 }
                 else
                 {
-                    float targetSpd = v.maxSpeed * inputMag;
-                    float accelRate = targetSpd > _forwardSpeed ? v.acceleration : v.brakeDecel;
+                    float targetSpd = topSpeed * inputMag;
+                    float accelRate = _dashActiveTimer > 0f ? v.acceleration * 2.5f : (targetSpd > _forwardSpeed ? v.acceleration : v.brakeDecel);
                     _forwardSpeed = Mathf.MoveTowards(_forwardSpeed, targetSpd, accelRate * dt);
                     steerSignal = Mathf.Clamp(signedAngle / 45f, -1f, 1f);
                 }
+            }
+            else if (_dashActiveTimer > 0f)
+            {
+                _forwardSpeed = Mathf.MoveTowards(_forwardSpeed, topSpeed, v.acceleration * 2.5f * dt);
             }
             else
             {
                 float coastDecel = v.kind == VehicleKind.Car ? 7.5f : 11.0f;
                 _forwardSpeed = Mathf.MoveTowards(_forwardSpeed, 0f, coastDecel * dt);
+            }
+
+            // Car hood wall guard to prevent corner clipping at high speed
+            if (v.kind == VehicleKind.Car && _forwardSpeed > 4f)
+            {
+                RaycastHit hoodHit;
+                if (Physics.SphereCast(transform.position + Vector3.up * 0.75f, 0.65f, transform.forward, out hoodHit, 1.5f, 1 << 6, QueryTriggerInteraction.Ignore))
+                {
+                    if (Mathf.Abs(hoodHit.normal.y) < 0.5f)
+                    {
+                        _forwardSpeed = Mathf.Min(_forwardSpeed, 4f);
+                    }
+                }
             }
 
             float speedRatio = Mathf.Abs(_forwardSpeed) >= v.minSpeedForTurn
@@ -293,6 +471,54 @@ namespace MinatoTag
             }
         }
 
+        public bool TryStartFlight()
+        {
+            if (IsFlying || _flightCooldownTimer > 0.01f) return false;
+
+            if (_currentVehicle != null)
+            {
+                DismountVehicle(false);
+            }
+
+            _flightActiveTimer = flightDuration;
+            _flightCooldownTimer = flightCooldown;
+            _wasFlying = true;
+            _verticalVelocity = Mathf.Max(_verticalVelocity, 11.0f);
+
+            if (_flyVfx != null) _flyVfx.Play();
+            if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayFlyStart();
+            return true;
+        }
+
+        public bool TryDash(Vector2 moveInput)
+        {
+            if (_dashCooldownTimer > 0.01f) return false;
+
+            _dashCooldownTimer = dashCooldown;
+
+            if (_currentVehicle != null)
+            {
+                _dashActiveTimer = vehicleBoostDuration;
+                _forwardSpeed = Mathf.Max(_forwardSpeed, _currentVehicle.maxSpeed * 0.65f) + vehicleBoostBonus * 0.6f;
+                _dashDir = transform.forward;
+            }
+            else
+            {
+                _dashActiveTimer = dashDuration;
+                Vector3 dir = GetCameraRelativeDirection(moveInput);
+                if (dir.sqrMagnitude < 0.01f) dir = transform.forward;
+                dir.y = 0f;
+                dir.Normalize();
+                _dashDir = dir;
+                transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
+                _airHorizontalVelocity = dir * dashSpeed;
+            }
+
+            if (_dashVfx != null) _dashVfx.Play();
+            if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayDash();
+            return true;
+        }
+
         public bool TrySuperJump(Vector2 moveInput)
         {
             if (_superJumpTimer > 0.01f) return false;
@@ -300,6 +526,12 @@ namespace MinatoTag
             if (_currentVehicle != null)
             {
                 DismountVehicle(false);
+            }
+            if (IsFlying)
+            {
+                _flightActiveTimer = 0f;
+                _wasFlying = false;
+                if (_flyVfx != null && _flyVfx.isPlaying) _flyVfx.Stop();
             }
 
             _superJumpTimer = superJumpCooldown;
@@ -349,14 +581,30 @@ namespace MinatoTag
             v.ResetVisualTilt();
             v.transform.SetParent(null, true);
 
-            Vector3 exitPos = transform.position + transform.right * (v.kind == VehicleKind.Car ? 2.1f : 1.15f);
-            if (Physics.CheckSphere(exitPos + Vector3.up * 0.9f, 0.45f, 1 << 6))
+            float sideDist = v.kind == VehicleKind.Car ? 2.1f : 1.15f;
+            Vector3[] offsets = new Vector3[]
             {
-                exitPos = transform.position - transform.right * (v.kind == VehicleKind.Car ? 2.1f : 1.15f);
-            }
-            if (Physics.CheckSphere(exitPos + Vector3.up * 0.9f, 0.45f, 1 << 6))
+                transform.right * sideDist,
+                -transform.right * sideDist,
+                -transform.forward * (sideDist + 0.5f),
+                transform.forward * (sideDist + 0.5f),
+                Vector3.up * 1.5f
+            };
+
+            Vector3 exitPos = transform.position + Vector3.up * 1.5f;
+            Vector3 centerOrigin = transform.position + Vector3.up * 0.9f;
+            for (int i = 0; i < offsets.Length; i++)
             {
-                exitPos = transform.position + Vector3.up * 1.4f;
+                Vector3 cand = transform.position + offsets[i];
+                Vector3 delta = offsets[i];
+                float len = delta.magnitude;
+                bool blockedBySweep = len > 0.05f && Physics.SphereCast(centerOrigin, 0.40f, delta / len, out _, len + 0.15f, 1 << 6, QueryTriggerInteraction.Ignore);
+                bool insideWall = Physics.CheckSphere(cand + Vector3.up * 0.9f, 0.45f, 1 << 6, QueryTriggerInteraction.Ignore);
+                if (!blockedBySweep && !insideWall)
+                {
+                    exitPos = cand;
+                    break;
+                }
             }
 
             _cc.enabled = false;
@@ -381,16 +629,17 @@ namespace MinatoTag
             _cc.radius = 0.42f;
             _cc.height = 1.72f;
             _cc.center = new Vector3(0f, 0.86f, 0f);
-            _cc.stepOffset = 0.45f;
-            _cc.slopeLimit = 50f;
+            _cc.stepOffset = 0.55f;
+            _cc.slopeLimit = 58f;
+            _cc.skinWidth = 0.08f;
         }
 
         private void UpdateNearestVehiclePrompt()
         {
             VehicleMount best = null;
-            if (_currentVehicle == null)
+            if (_currentVehicle == null && !IsFlying)
             {
-                float bestDist = 5.0f;
+                float bestDist = 5.2f;
                 foreach (VehicleMount v in TagGameManager.AllVehicles)
                 {
                     if (v == null || v.isOccupied) continue;
@@ -435,9 +684,15 @@ namespace MinatoTag
             if (p.z < boundsMin.y) { p.z = boundsMin.y; clamped = true; }
             else if (p.z > boundsMax.y) { p.z = boundsMax.y; clamped = true; }
 
-            if (p.y < -10f)
+            if (p.y > 360f)
             {
-                p.y = 35f;
+                p.y = 360f;
+                if (_verticalVelocity > 0f) _verticalVelocity = 0f;
+                clamped = true;
+            }
+            else if (p.y < -12f)
+            {
+                p = _hasSafePos ? _lastSafeExteriorPos + Vector3.up * 0.5f : new Vector3(p.x, 35f, p.z);
                 _verticalVelocity = 0f;
                 clamped = true;
             }
@@ -447,6 +702,39 @@ namespace MinatoTag
                 transform.position = p;
                 _cc.enabled = true;
                 _forwardSpeed *= 0.25f;
+            }
+        }
+
+        private void GuardAgainstInteriorTrap()
+        {
+            if (!_cc.isGrounded) return;
+
+            Vector3 p = transform.position;
+            bool prevBack = Physics.queriesHitBackfaces;
+            Physics.queriesHitBackfaces = true;
+            RaycastHit upHit;
+            bool hitAbove = Physics.Raycast(p + Vector3.up * 0.9f, Vector3.up, out upHit, 60f, 1 << 6, QueryTriggerInteraction.Ignore);
+            Physics.queriesHitBackfaces = prevBack;
+
+            if (hitAbove && upHit.collider.name.StartsWith("bldg_") && Vector3.Dot(upHit.normal, Vector3.up) > 0.45f)
+            {
+                // Confirm we are NOT on an open road overpass
+                RaycastHit roadHit;
+                bool overRoad = Physics.Raycast(p + Vector3.up * 0.6f, Vector3.down, out roadHit, 3.0f, 1 << 7, QueryTriggerInteraction.Ignore)
+                    && roadHit.collider.name.StartsWith("Road_");
+                if (!overRoad && _hasSafePos)
+                {
+                    _cc.enabled = false;
+                    transform.position = _lastSafeExteriorPos + Vector3.up * 0.25f;
+                    _cc.enabled = true;
+                    _forwardSpeed = 0f;
+                    return;
+                }
+            }
+            else if (!hitAbove)
+            {
+                _lastSafeExteriorPos = p;
+                _hasSafePos = true;
             }
         }
 
@@ -477,6 +765,16 @@ namespace MinatoTag
             }
         }
 
+        private void AnimateFlyLimbs(float dt)
+        {
+            if (_runnerVisual == null) return;
+            float wave = Mathf.Sin(Time.unscaledTime * 8f) * 8f;
+            if (_armL != null) _armL.localRotation = _armLBase * Quaternion.Euler(-15f, 0f, 75f + wave);
+            if (_armR != null) _armR.localRotation = _armRBase * Quaternion.Euler(-15f, 0f, -75f - wave);
+            if (_legL != null) _legL.localRotation = _legLBase * Quaternion.Euler(-18f, 0f, 0f);
+            if (_legR != null) _legR.localRotation = _legRBase * Quaternion.Euler(-10f, 0f, 0f);
+        }
+
         private void PoseRiderLimbs()
         {
             if (_legL != null) _legL.localRotation = _legLBase * Quaternion.Euler(-65f, 0f, 0f);
@@ -493,35 +791,87 @@ namespace MinatoTag
             if (_legR != null) _legR.localRotation = _legRBase;
         }
 
-        private void SetupJumpVFX()
+        private void SetupVFX()
         {
-            GameObject vfxGo = new GameObject("SuperJumpVFX");
+            _jumpVfx = CreateBurstVfx("SuperJumpVFX", new Vector3(0f, 0.3f, 0f), new Color(0.25f, 0.92f, 1.0f, 1f), 90f, 7.5f, 28, false);
+            _dashVfx = CreateBurstVfx("DashVFX", new Vector3(0f, 0.8f, 0f), new Color(1.0f, 0.86f, 0.25f, 1f), 180f, 6.0f, 18, false);
+            _flyVfx = CreateBurstVfx("FlyTrailVFX", new Vector3(0f, 0.9f, -0.2f), new Color(0.28f, 0.96f, 0.82f, 1f), 180f, 2.8f, 0, true);
+        }
+
+        private static Texture2D _softParticleTex;
+
+        private static Texture2D GetSoftParticleTexture()
+        {
+            if (_softParticleTex != null) return _softParticleTex;
+            const int s = 32;
+            Texture2D tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+            Color[] cols = new Color[s * s];
+            for (int y = 0; y < s; y++)
+            {
+                for (int x = 0; x < s; x++)
+                {
+                    float dx = (x + 0.5f) / s * 2f - 1f;
+                    float dy = (y + 0.5f) / s * 2f - 1f;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(1f - d);
+                    a = a * a;
+                    cols[y * s + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels(cols);
+            tex.Apply();
+            _softParticleTex = tex;
+            return _softParticleTex;
+        }
+
+        private ParticleSystem CreateBurstVfx(string vfxName, Vector3 localPos, Color col, float coneRotX, float speed, int burstCount, bool loopTrail)
+        {
+            GameObject vfxGo = new GameObject(vfxName);
             vfxGo.transform.SetParent(transform, false);
-            vfxGo.transform.localPosition = new Vector3(0f, 0.3f, 0f);
-            _jumpVfx = vfxGo.AddComponent<ParticleSystem>();
-            _jumpVfx.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            ParticleSystem.MainModule main = _jumpVfx.main;
+            vfxGo.transform.localPosition = localPos;
+            ParticleSystem ps = vfxGo.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            ParticleSystem.MainModule main = ps.main;
             main.playOnAwake = false;
-            main.duration = 0.45f;
-            main.loop = false;
-            main.startLifetime = 0.55f;
-            main.startSpeed = 7.5f;
-            main.startSize = 0.45f;
-            main.startColor = new Color(0.25f, 0.90f, 1.0f, 1.0f);
+            main.duration = loopTrail ? 1.0f : 0.40f;
+            main.loop = loopTrail;
+            main.startLifetime = loopTrail ? 0.45f : 0.50f;
+            main.startSpeed = speed;
+            main.startSize = loopTrail ? 0.42f : 0.55f;
+            main.startColor = col;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            ParticleSystem.EmissionModule em = _jumpVfx.emission;
-            em.rateOverTime = 0f;
-            em.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0f, 28) });
-            ParticleSystem.ShapeModule sh = _jumpVfx.shape;
+
+            ParticleSystem.EmissionModule em = ps.emission;
+            em.rateOverTime = loopTrail ? 34f : 0f;
+            if (!loopTrail && burstCount > 0)
+            {
+                em.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0f, burstCount) });
+            }
+
+            ParticleSystem.ShapeModule sh = ps.shape;
             sh.shapeType = ParticleSystemShapeType.Cone;
-            sh.angle = 55f;
-            sh.rotation = new Vector3(90f, 0f, 0f);
+            sh.angle = loopTrail ? 35f : 55f;
+            sh.rotation = new Vector3(coneRotX, 0f, 0f);
+
             ParticleSystemRenderer pr = vfxGo.GetComponent<ParticleSystemRenderer>();
             if (pr != null)
             {
                 Shader s = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-                if (s != null) pr.sharedMaterial = new Material(s);
+                if (s != null)
+                {
+                    Material pMat = new Material(s);
+                    pMat.SetFloat("_Surface", 1f);
+                    pMat.SetFloat("_Blend", 2f);
+                    pMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                    pMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
+                    pMat.SetInt("_ZWrite", 0);
+                    pMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                    pMat.renderQueue = 3000;
+                    pMat.SetTexture("_BaseMap", GetSoftParticleTexture());
+                    pr.sharedMaterial = pMat;
+                }
             }
+            return ps;
         }
 
         private static Transform FindDeepChild(Transform parent, string targetName)
