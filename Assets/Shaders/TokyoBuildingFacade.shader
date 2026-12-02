@@ -86,19 +86,19 @@ Shader "MinatoTag/TokyoBuildingFacade"
                 half glassType = 0.0h;
 
                 if (h < 0.18) {
-                    wallCol = half3(0.76, 0.70, 0.58); // Sunlit ivory limestone
+                    wallCol = half3(0.78, 0.75, 0.69); // Warm ivory limestone
                 } else if (h < 0.36) {
-                    wallCol = half3(0.36, 0.56, 0.76); // Modern azure glass tower
-                    glassType = 1.0h;
+                    wallCol = half3(0.48, 0.58, 0.68); // Cool steel-blue glass
+                    glassType = 0.7h;
                 } else if (h < 0.54) {
-                    wallCol = half3(0.68, 0.35, 0.24); // Warm Minato coral terracotta
+                    wallCol = half3(0.73, 0.70, 0.65); // Light warm travertine
                 } else if (h < 0.72) {
-                    wallCol = half3(0.74, 0.77, 0.82); // Crisp pearl white
+                    wallCol = half3(0.78, 0.80, 0.83); // Crisp silver-white curtain wall
                 } else if (h < 0.86) {
-                    wallCol = half3(0.32, 0.62, 0.56); // Fresh mint glass modern
-                    glassType = 0.6h;
+                    wallCol = half3(0.56, 0.62, 0.68); // Pale cool-gray modern glass
+                    glassType = 0.5h;
                 } else {
-                    wallCol = half3(0.68, 0.56, 0.38); // Warm champagne stone
+                    wallCol = half3(0.68, 0.70, 0.72); // Clean architectural concrete
                 }
 
                 half3 albedo = wallCol * lerp(half3(1,1,1), baseTex + half3(0.15, 0.15, 0.15), 0.30h) * _BaseColor.rgb;
@@ -122,10 +122,10 @@ Shader "MinatoTag/TokyoBuildingFacade"
 
                     float cellSeed = Hash21(cid + blockId * 7.0);
                     half fresnel = pow(saturate(1.0h - saturate(dot(nWS, viewDir))), 2.5h);
-                    half3 glassBase = lerp(half3(0.08, 0.28, 0.56), half3(0.42, 0.68, 0.88), 0.35h + 0.65h * fresnel);
-                    glassBase += half3(0.06, 0.05, 0.02) * (half)cellSeed;
+                    half3 glassBase = lerp(half3(0.16, 0.28, 0.42), half3(0.44, 0.58, 0.72), 0.35h + 0.55h * fresnel);
+                    glassBase += half3(0.04, 0.04, 0.02) * (half)cellSeed;
 
-                    half finalWin = winMask * (0.80h + 0.20h * glassType);
+                    half finalWin = winMask * (0.68h + 0.18h * glassType);
                     albedo = lerp(albedo, glassBase, finalWin);
                     smooth = lerp(smooth, 0.82h, finalWin);
                 }

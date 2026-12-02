@@ -75,10 +75,10 @@ Shader "MinatoTag/TokyoRoad"
                 half3 texCol = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb;
                 half texLuma = dot(texCol, half3(0.3, 0.59, 0.11));
 
-                // Vertical road retaining walls rendered cleanly as sunlit concrete
-                if (abs(nWS.y) < 0.5h)
+                // Vertical curb/bridge fascia and downward bridge underside caps rendered as concrete
+                if (nWS.y < 0.5h)
                 {
-                    half3 wallCol = half3(0.45, 0.47, 0.50) * lerp(0.92h, 1.06h, texLuma) * _BaseColor.rgb;
+                    half3 wallCol = half3(0.48, 0.50, 0.53) * lerp(0.92h, 1.06h, texLuma) * _BaseColor.rgb;
                     float4 shadowCoordW = TransformWorldToShadowCoord(input.positionWS);
                     Light mainLightW = GetMainLight(shadowCoordW);
                     half ndotlW = saturate(dot(nWS, mainLightW.direction));

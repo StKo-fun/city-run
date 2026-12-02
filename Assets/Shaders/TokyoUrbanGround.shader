@@ -93,9 +93,9 @@ Shader "MinatoTag/TokyoUrbanGround"
                 float turf = ValueNoise(input.positionWS.xz * 2.2);
                 float grassBlend = smoothstep(0.30, 0.56, n1 * 0.72 + n2 * 0.28);
 
-                // Crisp sunny emerald Shiba Park turf + warm sunlit natural earth/stone (no grid lines on hills!)
-                half3 parkGrass = lerp(half3(0.07, 0.30, 0.06), half3(0.16, 0.44, 0.10), (half)(n2 * 0.55 + turf * 0.45));
-                half3 urbanPaving = half3(0.44, 0.43, 0.39) * lerp(0.88h, 1.06h, (half)turf) * lerp(0.92h, 1.06h, texLuma);
+                // Crisp sunny emerald Shiba Park turf + clean sunlit urban stone/paving
+                half3 parkGrass = lerp(half3(0.14, 0.42, 0.12), half3(0.22, 0.52, 0.16), (half)(n2 * 0.55 + turf * 0.45));
+                half3 urbanPaving = half3(0.57, 0.58, 0.59) * lerp(0.92h, 1.05h, (half)turf) * lerp(0.94h, 1.05h, texLuma);
 
                 half slopeStone = 1.0h - (half)smoothstep(0.75, 0.92, nWS.y);
                 half3 albedo = lerp(urbanPaving, parkGrass, saturate((half)grassBlend * (1.0h - slopeStone * 0.60h)));

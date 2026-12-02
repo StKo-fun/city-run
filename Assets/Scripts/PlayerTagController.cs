@@ -782,13 +782,13 @@ namespace MinatoTag
             bool prevBack = Physics.queriesHitBackfaces;
             Physics.queriesHitBackfaces = true;
 
-            // 1. Prevent sneaking/slipping underneath elevated roads when not flying
+            // 1. Prevent sneaking/slipping underneath ground-level roads when not flying (allow passing under elevated bridges)
             if (!IsFlying)
             {
                 RaycastHit roadUp;
-                if (Physics.Raycast(p + Vector3.up * 0.45f, Vector3.up, out roadUp, 5.5f, 1 << 7, QueryTriggerInteraction.Ignore))
+                if (Physics.Raycast(p + Vector3.up * 0.45f, Vector3.up, out roadUp, 1.8f, 1 << 7, QueryTriggerInteraction.Ignore))
                 {
-                    if (roadUp.collider.name.StartsWith("Road_") && Vector3.Dot(roadUp.normal, Vector3.up) > 0.35f)
+                    if (roadUp.collider.name.StartsWith("Road_") && Vector3.Dot(roadUp.normal, Vector3.up) > 0.35f && !(_cc.isGrounded && roadUp.distance > 1.5f))
                     {
                         Physics.queriesHitBackfaces = prevBack;
                         _cc.enabled = false;

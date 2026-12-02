@@ -537,6 +537,11 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
+      name: MAT_Building_Neutral
+    second: {fileID: 2100000, guid: 7de9fd692e818354491eded2eab62a75, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
       name: MAT_Frn_Tex_000
     second: {fileID: 2100000, guid: fc50e9129ef28c944bb38043224d3cba, type: 2}
   - first:

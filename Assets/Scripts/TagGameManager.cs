@@ -224,18 +224,27 @@ namespace MinatoTag
         private void PickRandomSkySpawn(int seed, out Vector3 skyPos, out Quaternion skyRot)
         {
             System.Random rng = new System.Random(seed);
-            float sx = Mathf.Lerp(-420f, 420f, (float)rng.NextDouble());
-            float sz = Mathf.Lerp(-460f, 380f, (float)rng.NextDouble());
-
-            // Offset slightly away from exact center of Tokyo Tower / tallest spires if hitting extreme height
-            RaycastHit hit;
-            float groundOrRoofY = 25f;
-            if (Physics.Raycast(new Vector3(sx, 450f, sz), Vector3.down, out hit, 500f, (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore))
+            skyPos = new Vector3(0f, 200f, 0f);
+            for (int i = 0; i < 16; i++)
             {
-                groundOrRoofY = hit.point.y;
+                float sx = Mathf.Lerp(-420f, 420f, (float)rng.NextDouble());
+                float sz = Mathf.Lerp(-460f, 380f, (float)rng.NextDouble());
+
+                RaycastHit hit;
+                float groundOrRoofY = 25f;
+                if (Physics.SphereCast(new Vector3(sx, 450f, sz), 8f, Vector3.down, out hit, 500f, (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore))
+                {
+                    groundOrRoofY = hit.point.y;
+                }
+                float skyY = Mathf.Clamp(Mathf.Max(195f, groundOrRoofY + 65f), 195f, 340f);
+                Vector3 candPos = new Vector3(sx, skyY, sz);
+                if (i == 0) skyPos = candPos;
+                if (!Physics.CheckSphere(candPos, 10f, 1 << 6, QueryTriggerInteraction.Ignore))
+                {
+                    skyPos = candPos;
+                    break;
+                }
             }
-            float skyY = Mathf.Clamp(Mathf.Max(195f, groundOrRoofY + 65f), 195f, 340f);
-            skyPos = new Vector3(sx, skyY, sz);
 
             // Face toward Tokyo Tower / Minato skyline center so the panoramic view looks incredible on start
             Vector3 lookTarget = new Vector3(-40f, 95f, -260f);
@@ -462,7 +471,7 @@ namespace MinatoTag
             float bestRoadY = -999f;
             for (int i = 0; i < hits.Length; i++)
             {
-                if (hits[i].collider.name.StartsWith("Road_") && hits[i].point.y > bestRoadY)
+                if (hits[i].collider.name.StartsWith("Road_") && hits[i].normal.y > 0.75f && hits[i].point.y > bestRoadY)
                 {
                     bestRoadY = hits[i].point.y;
                 }
