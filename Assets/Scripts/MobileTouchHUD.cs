@@ -1,3 +1,4 @@
+using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
@@ -69,9 +70,21 @@ namespace MinatoTag
         private Image _rideIconImg;
         private Text _rideBtnLabel;
 
-        // Overlays
+        // Title / Online Lobby / Result Overlays
         private GameObject _titlePanel;
         private RectTransform _playBtnRt;
+
+        private GameObject _lobbyPanel;
+        private Text _lobbyRoomText;
+        private Text _lobbyStatusText;
+        private Text _lobbyRosterText;
+        private Button _lobbyCreateBtn;
+        private Button _lobbyJoinBtn;
+        private Button _lobbyCopyBtn;
+        private Button _lobbyModeBtn;
+        private Text _lobbyModeText;
+        private Button _lobbyStartBtn;
+
         private GameObject _resultPanel;
         private Image _resultBadgeBg;
         private Text _resultBadgeText;
@@ -79,6 +92,7 @@ namespace MinatoTag
         private Text _resultSubtitle;
 
         private TouchJoystickWidget _joystick;
+        private bool _checkedAutoInvite;
 
         private void Awake()
         {
@@ -116,6 +130,15 @@ namespace MinatoTag
         public void ShowTitle()
         {
             if (_titlePanel != null) _titlePanel.SetActive(true);
+            if (_lobbyPanel != null) _lobbyPanel.SetActive(false);
+            if (_resultPanel != null) _resultPanel.SetActive(false);
+            if (_hudRoot != null) _hudRoot.SetActive(false);
+        }
+
+        public void ShowOnlineLobby()
+        {
+            if (_titlePanel != null) _titlePanel.SetActive(false);
+            if (_lobbyPanel != null) _lobbyPanel.SetActive(true);
             if (_resultPanel != null) _resultPanel.SetActive(false);
             if (_hudRoot != null) _hudRoot.SetActive(false);
         }
@@ -123,6 +146,7 @@ namespace MinatoTag
         public void ShowGameplay()
         {
             if (_titlePanel != null) _titlePanel.SetActive(false);
+            if (_lobbyPanel != null) _lobbyPanel.SetActive(false);
             if (_resultPanel != null) _resultPanel.SetActive(false);
             if (_hudRoot != null) _hudRoot.SetActive(true);
         }
@@ -130,6 +154,7 @@ namespace MinatoTag
         public void ShowResult(bool won, float survivedSeconds, float maxAlt)
         {
             if (_titlePanel != null) _titlePanel.SetActive(false);
+            if (_lobbyPanel != null) _lobbyPanel.SetActive(false);
             if (_hudRoot != null) _hudRoot.SetActive(false);
             if (_resultPanel != null) _resultPanel.SetActive(true);
             if (_resultBadgeBg != null && _resultBadgeText != null)
@@ -150,10 +175,26 @@ namespace MinatoTag
 
         private void Update()
         {
+            if (!_checkedAutoInvite && P2PNetworkManager.Instance != null)
+            {
+                _checkedAutoInvite = true;
+                string inviteCode = P2PNetworkManager.Instance.PendingInviteRoomCode;
+                if (!string.IsNullOrEmpty(inviteCode))
+                {
+                    ShowOnlineLobby();
+                    P2PNetworkManager.Instance.JoinRoom(inviteCode);
+                }
+            }
+
             if (_titlePanel != null && _titlePanel.activeSelf && _playBtnRt != null)
             {
-                float s = 1.0f + 0.035f * Mathf.Sin(Time.unscaledTime * 4.2f);
+                float s = 1.0f + 0.03f * Mathf.Sin(Time.unscaledTime * 4.2f);
                 _playBtnRt.localScale = new Vector3(s, s, 1f);
+            }
+
+            if (_lobbyPanel != null && _lobbyPanel.activeSelf)
+            {
+                UpdateLobbyUI();
             }
 
             if (_player == null || TagGameManager.Instance == null) return;
@@ -189,9 +230,10 @@ namespace MinatoTag
             float alt = Mathf.Max(0f, _player.transform.position.y);
             if (_modeBadgeText != null && _modePillBg != null && _speedAltText != null)
             {
-                string mode = _player.CurrentModeLabel;
+                string mode = _player.isOnlineOni ? "ONI" : _player.CurrentModeLabel;
                 _modeBadgeText.text = mode;
-                if (mode == "FLY") _modePillBg.color = new Color(0.06f, 0.78f, 0.64f, 0.96f);
+                if (mode == "ONI") _modePillBg.color = new Color(0.95f, 0.18f, 0.20f, 0.96f);
+                else if (mode == "FLY") _modePillBg.color = new Color(0.06f, 0.78f, 0.64f, 0.96f);
                 else if (mode == "CAR") _modePillBg.color = new Color(0.96f, 0.62f, 0.10f, 0.96f);
                 else if (mode == "BIKE") _modePillBg.color = new Color(0.18f, 0.78f, 0.42f, 0.96f);
                 else _modePillBg.color = new Color(0.16f, 0.56f, 0.96f, 0.96f);
@@ -203,35 +245,45 @@ namespace MinatoTag
             float oniDist = gm.NearestOniDistance;
             if (_oniText != null && _oniPillBg != null)
             {
-                _oniText.text = string.Format("{0:0}m", oniDist);
-                bool danger = oniDist < 24f;
-                if (danger)
+                if (_player.isOnlineOni)
                 {
-                    float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 11f);
-                    _oniPillBg.color = Color.Lerp(new Color(0.88f, 0.14f, 0.16f, 0.94f), new Color(1.0f, 0.32f, 0.20f, 0.96f), pulse);
-                    if (_dangerEdgeFrame != null) _dangerEdgeFrame.color = new Color(1f, 0.15f, 0.15f, 0.06f * pulse);
-                    if (gm.State == TagGameManager.GameState.Playing && ProceduralSFX.Instance != null)
-                    {
-                        ProceduralSFX.Instance.PlayOniAlert();
-                    }
+                    _oniText.text = "YOU";
+                    _oniPillBg.color = new Color(0.92f, 0.16f, 0.18f, 0.92f);
+                    if (_dangerEdgeFrame != null) _dangerEdgeFrame.color = new Color(1f, 0f, 0f, 0f);
                 }
                 else
                 {
-                    _oniPillBg.color = new Color(0.10f, 0.16f, 0.28f, 0.86f);
-                    if (_dangerEdgeFrame != null) _dangerEdgeFrame.color = new Color(1f, 0f, 0f, 0f);
+                    _oniText.text = oniDist > 900f ? "--" : string.Format("{0:0}m", oniDist);
+                    bool danger = oniDist < 24f;
+                    if (danger)
+                    {
+                        float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 11f);
+                        _oniPillBg.color = Color.Lerp(new Color(0.88f, 0.14f, 0.16f, 0.94f), new Color(1.0f, 0.32f, 0.20f, 0.96f), pulse);
+                        if (_dangerEdgeFrame != null) _dangerEdgeFrame.color = new Color(1f, 0.15f, 0.15f, 0.06f * pulse);
+                        if (gm.State == TagGameManager.GameState.Playing && ProceduralSFX.Instance != null)
+                        {
+                            ProceduralSFX.Instance.PlayOniAlert();
+                        }
+                    }
+                    else
+                    {
+                        _oniPillBg.color = new Color(0.10f, 0.16f, 0.28f, 0.86f);
+                        if (_dangerEdgeFrame != null) _dangerEdgeFrame.color = new Color(1f, 0f, 0f, 0f);
+                    }
                 }
             }
 
-            // Active 5s Flight progress pill
+            // Active 5s / 10s Sky-Drop Flight progress pill
             if (_flightBanner != null)
             {
                 bool flying = _player.IsFlying;
                 _flightBanner.SetActive(flying);
                 if (flying && _flightFillBar != null && _flightBannerText != null)
                 {
-                    float frac = Mathf.Clamp01(_player.FlightTimeRemaining / Mathf.Max(0.1f, _player.flightDuration));
+                    float frac = Mathf.Clamp01(_player.FlightTimeRemaining / _player.CurrentFlightDuration);
                     _flightFillBar.fillAmount = frac;
-                    _flightBannerText.text = string.Format("FLYING  {0:0.0}s   (JUMP = UP)", _player.FlightTimeRemaining);
+                    string tag = _player.CurrentFlightDuration > 7f ? "SKY DROP FLY" : "FLYING";
+                    _flightBannerText.text = string.Format("{0}  {1:0.0}s   (JUMP = UP)", tag, _player.FlightTimeRemaining);
                 }
             }
 
@@ -240,7 +292,7 @@ namespace MinatoTag
                 _boundaryBanner.SetActive(_player.IsNearBoundary);
             }
 
-            // JUMP / CLIMB circle button
+            // JUMP / UP circle button
             if (_jumpBtn != null && _jumpLabel != null && _jumpBtnBg != null)
             {
                 bool showJump = !_player.IsRiding || _player.IsFlying;
@@ -299,7 +351,7 @@ namespace MinatoTag
             {
                 if (_player.IsFlying)
                 {
-                    _flyRing.fillAmount = Mathf.Clamp01(_player.FlightTimeRemaining / Mathf.Max(0.1f, _player.flightDuration));
+                    _flyRing.fillAmount = Mathf.Clamp01(_player.FlightTimeRemaining / _player.CurrentFlightDuration);
                     _flyLabel.text = string.Format("{0:0.0}s", _player.FlightTimeRemaining);
                     _flyBtnBg.color = new Color(0.98f, 0.78f, 0.14f, 0.98f);
                     _flyRing.color = new Color(1.0f, 1.0f, 1.0f, 0.98f);
@@ -350,6 +402,63 @@ namespace MinatoTag
             }
         }
 
+        private void UpdateLobbyUI()
+        {
+            P2PNetworkManager net = P2PNetworkManager.Instance;
+            if (net == null) return;
+
+            bool inRoom = net.IsOnlineActive;
+            if (_lobbyRoomText != null)
+            {
+                _lobbyRoomText.text = inRoom ? ("ROOM: " + net.RoomCode) : "WEB-RTC DIRECT P2P (MAX 4P)";
+            }
+            if (_lobbyStatusText != null)
+            {
+                _lobbyStatusText.text = string.IsNullOrEmpty(net.StatusMessage)
+                    ? "Create a room or enter friend's room code"
+                    : net.StatusMessage;
+            }
+            if (_lobbyRosterText != null)
+            {
+                if (!inRoom)
+                {
+                    _lobbyRosterText.text = "Players: 0 / 4   (Create or Join Room)";
+                }
+                else
+                {
+                    StringBuilder rsb = new StringBuilder();
+                    rsb.AppendFormat("Players ({0}/4): ", net.PeerIds.Count);
+                    for (int i = 0; i < net.PeerIds.Count; i++)
+                    {
+                        if (i > 0) rsb.Append("  |  ");
+                        rsb.Append("P").Append(i + 1);
+                        if (i == 0) rsb.Append("(HOST)");
+                        if (net.PeerIds[i] == net.LocalPeerId) rsb.Append("*YOU");
+                    }
+                    _lobbyRosterText.text = rsb.ToString();
+                }
+            }
+
+            if (_lobbyCreateBtn != null) _lobbyCreateBtn.gameObject.SetActive(!inRoom);
+            if (_lobbyJoinBtn != null) _lobbyJoinBtn.gameObject.SetActive(!inRoom);
+            if (_lobbyCopyBtn != null) _lobbyCopyBtn.gameObject.SetActive(inRoom);
+            if (_lobbyModeBtn != null)
+            {
+                _lobbyModeBtn.gameObject.SetActive(inRoom);
+                _lobbyModeBtn.interactable = net.IsHost;
+            }
+            if (_lobbyModeText != null)
+            {
+                _lobbyModeText.text = net.SelectedMode == P2PNetworkManager.OnlineMode.PvpTag
+                    ? "MODE: PVP TAG (対人鬼)"
+                    : "MODE: CO-OP (協力逃走)";
+            }
+            if (_lobbyStartBtn != null)
+            {
+                _lobbyStartBtn.gameObject.SetActive(inRoom && net.IsHost);
+            }
+        }
+
         private void EnsureEventSystem()
         {
             EventSystem es = FindAnyObjectByType<EventSystem>();
@@ -388,12 +497,10 @@ namespace MinatoTag
             hudRt.offsetMin = Vector2.zero;
             hudRt.offsetMax = Vector2.zero;
 
-            // Danger vignette edge tint (invisible unless Oni < 24m)
             GameObject dangerGo = CreateRawPanel(_hudRoot.transform, "DangerFrame", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(1f, 0f, 0f, 0f));
             _dangerEdgeFrame = dangerGo.GetComponent<Image>();
             _dangerEdgeFrame.raycastTarget = false;
 
-            // Full-screen Camera Drag Area underneath HUD controls
             GameObject dragPad = CreateRawPanel(_hudRoot.transform, "CameraDragArea", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0f, 0f, 0f, 0f));
             CameraDragPad padComp = dragPad.AddComponent<CameraDragPad>();
             padComp.onDragDelta = delegate (Vector2 d) { if (_camCtrl != null) _camCtrl.AddLookDelta(d); };
@@ -415,14 +522,14 @@ namespace MinatoTag
             _oniText = CreateText(oniPill.transform, "OniText", "99m", 26, TextAnchor.MiddleCenter, Color.white, new Vector2(0.36f, 0f), new Vector2(0.94f, 1f));
 
             // Active Flight Progress Pill
-            _flightBanner = CreateSlicedPanel(_hudRoot.transform, "FlightBanner", _pillSprite, new Vector2(0.33f, 0.79f), new Vector2(0.67f, 0.855f), Vector2.zero, Vector2.zero, new Color(0.06f, 0.22f, 0.28f, 0.88f));
+            _flightBanner = CreateSlicedPanel(_hudRoot.transform, "FlightBanner", _pillSprite, new Vector2(0.30f, 0.79f), new Vector2(0.70f, 0.855f), Vector2.zero, Vector2.zero, new Color(0.06f, 0.22f, 0.28f, 0.88f));
             GameObject fBarObj = CreateRawPanel(_flightBanner.transform, "FlightFill", new Vector2(0.04f, 0.16f), new Vector2(0.96f, 0.84f), Vector2.zero, Vector2.zero, new Color(0.14f, 0.92f, 0.72f, 0.90f));
             _flightFillBar = fBarObj.GetComponent<Image>();
             _flightFillBar.sprite = _pillSprite;
             _flightFillBar.type = Image.Type.Filled;
             _flightFillBar.fillMethod = Image.FillMethod.Horizontal;
             _flightFillBar.fillOrigin = 0;
-            _flightBannerText = CreateText(_flightBanner.transform, "FlightTxt", "FLYING  5.0s", 19, TextAnchor.MiddleCenter, Color.white, Vector2.zero, Vector2.one);
+            _flightBannerText = CreateText(_flightBanner.transform, "FlightTxt", "SKY DROP FLY  10.0s", 19, TextAnchor.MiddleCenter, Color.white, Vector2.zero, Vector2.one);
             _flightBanner.SetActive(false);
 
             // City Boundary subtle pill
@@ -457,7 +564,7 @@ namespace MinatoTag
             _joystick.knob = knobRt;
             _joystick.radius = 74f;
 
-            // Bottom-Right Circular Arcade Action Cluster (zero square buttons!)
+            // Bottom-Right Circular Arcade Action Cluster
             _jumpBtn = CreateCircleActionButton(_hudRoot.transform, "JumpBtn", new Vector2(-245f, 78f), 104f, new Color(0.16f, 0.58f, 0.98f, 0.94f), _icoJump, "JUMP", false, out _jumpBtnBg, out _, out _jumpLabel);
             _jumpBtn.onClick.AddListener(delegate { if (_player != null) _player.RequestJump(); });
             HoldButtonRelay jumpHold = _jumpBtn.gameObject.AddComponent<HoldButtonRelay>();
@@ -472,7 +579,7 @@ namespace MinatoTag
             _flyBtn = CreateCircleActionButton(_hudRoot.transform, "FlyBtn", new Vector2(-192f, 198f), 108f, new Color(0.08f, 0.82f, 0.64f, 0.96f), _icoFly, "FLY", true, out _flyBtnBg, out _flyRing, out _flyLabel);
             _flyBtn.onClick.AddListener(delegate { if (_player != null) _player.RequestFly(); });
 
-            // Contextual Rounded Pill RIDE / EXIT Button above the circular cluster
+            // Contextual Rounded Pill RIDE / EXIT Button
             GameObject rideGo = CreateSlicedPanel(_hudRoot.transform, "RidePillBtn", _pillSprite, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-288f, 266f), new Vector2(-96f, 322f), new Color(0.98f, 0.74f, 0.12f, 0.98f));
             _rideBtnBg = rideGo.GetComponent<Image>();
             _rideBtn = rideGo.AddComponent<Button>();
@@ -482,46 +589,130 @@ namespace MinatoTag
             _rideBtn.onClick.AddListener(delegate { if (_player != null) _player.RequestToggleVehicle(); });
             _rideBtn.gameObject.SetActive(false);
 
-            // Sunlit Modern Glassmorphic Title Screen (open Tokyo sky behind!)
+            // Title Screen
             _titlePanel = CreateRawPanel(canvasGo.transform, "TitlePanel", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0.10f, 0.30f, 0.55f, 0.18f));
-            GameObject titleCard = CreateSlicedPanel(_titlePanel.transform, "TitleCard", _cardSprite, new Vector2(0.16f, 0.12f), new Vector2(0.84f, 0.88f), Vector2.zero, Vector2.zero, new Color(0.07f, 0.14f, 0.28f, 0.84f));
+            GameObject titleCard = CreateSlicedPanel(_titlePanel.transform, "TitleCard", _cardSprite, new Vector2(0.14f, 0.10f), new Vector2(0.86f, 0.90f), Vector2.zero, Vector2.zero, new Color(0.07f, 0.14f, 0.28f, 0.86f));
 
-            GameObject tagPill = CreateSlicedPanel(titleCard.transform, "TagBadge", _pillSprite, new Vector2(0.32f, 0.84f), new Vector2(0.68f, 0.94f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.78f, 0.96f, 0.96f));
-            CreateText(tagPill.transform, "BadgeTxt", "TOKYO  MINATO-KU", 20, TextAnchor.MiddleCenter, Color.white, Vector2.zero, Vector2.one);
+            GameObject tagPill = CreateSlicedPanel(titleCard.transform, "TagBadge", _pillSprite, new Vector2(0.30f, 0.85f), new Vector2(0.70f, 0.95f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.78f, 0.96f, 0.96f));
+            CreateText(tagPill.transform, "BadgeTxt", "TOKYO  MINATO-KU", 20, TextAnchor.MiddleCenter, Color.white, new Vector2(0.06f, 0f), new Vector2(0.94f, 1f));
 
-            CreateText(titleCard.transform, "MainTitle", "MINATO TAG", 64, TextAnchor.MiddleCenter, new Color(0.98f, 0.99f, 1.0f), new Vector2(0.06f, 0.62f), new Vector2(0.94f, 0.83f));
-            CreateText(titleCard.transform, "SubTitle", "港区・東京タワー鬼ごっこ  |  90s SURVIVAL", 22, TextAnchor.MiddleCenter, new Color(0.62f, 0.92f, 1.0f), new Vector2(0.06f, 0.52f), new Vector2(0.94f, 0.62f));
+            CreateText(titleCard.transform, "MainTitle", "MINATO TAG", 62, TextAnchor.MiddleCenter, Color.white, new Vector2(0.06f, 0.64f), new Vector2(0.94f, 0.84f));
+            CreateText(titleCard.transform, "SubTitle", "港区・東京タワー 鬼ごっこ  |  SKY DROP 10s FLY", 21, TextAnchor.MiddleCenter, new Color(0.62f, 0.92f, 1.0f), new Vector2(0.06f, 0.54f), new Vector2(0.94f, 0.63f));
 
-            // Compact rounded feature pills on title card
-            CreateTitleFeaturePill(titleCard.transform, "Feat1", new Vector2(0.06f, 0.34f), new Vector2(0.48f, 0.48f), new Color(0.98f, 0.68f, 0.12f, 0.92f), _icoCar, "車 / 自転車に自由に乗換");
-            CreateTitleFeaturePill(titleCard.transform, "Feat2", new Vector2(0.52f, 0.34f), new Vector2(0.94f, 0.48f), new Color(0.98f, 0.36f, 0.22f, 0.92f), _icoSuper, "15s 超ジャンプ [Shift]");
-            CreateTitleFeaturePill(titleCard.transform, "Feat3", new Vector2(0.06f, 0.18f), new Vector2(0.48f, 0.31f), new Color(0.08f, 0.82f, 0.64f, 0.92f), _icoFly, "20s 空を5秒飛行 [F]");
-            CreateTitleFeaturePill(titleCard.transform, "Feat4", new Vector2(0.52f, 0.18f), new Vector2(0.94f, 0.31f), new Color(0.16f, 0.58f, 0.98f, 0.92f), _icoDash, "2s 瞬速ダッシュ [Q]");
+            CreateTitleFeaturePill(titleCard.transform, "Feat1", new Vector2(0.06f, 0.37f), new Vector2(0.48f, 0.50f), new Color(0.98f, 0.68f, 0.12f, 0.92f), _icoCar, "鬼も車・自転車に乗換");
+            CreateTitleFeaturePill(titleCard.transform, "Feat2", new Vector2(0.52f, 0.37f), new Vector2(0.94f, 0.50f), new Color(0.98f, 0.36f, 0.22f, 0.92f), _icoSuper, "15s 超ジャンプ [Shift]");
+            CreateTitleFeaturePill(titleCard.transform, "Feat3", new Vector2(0.06f, 0.22f), new Vector2(0.48f, 0.34f), new Color(0.08f, 0.82f, 0.64f, 0.92f), _icoFly, "開始10秒＆20s 飛行 [F]");
+            CreateTitleFeaturePill(titleCard.transform, "Feat4", new Vector2(0.52f, 0.22f), new Vector2(0.94f, 0.34f), new Color(0.16f, 0.58f, 0.98f, 0.92f), _icoDash, "2s 瞬速ダッシュ [Q]");
 
-            GameObject playGo = CreateSlicedPanel(titleCard.transform, "PlayButton", _pillSprite, new Vector2(0.24f, 0.04f), new Vector2(0.76f, 0.16f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.86f, 0.56f, 1.0f));
+            GameObject playGo = CreateSlicedPanel(titleCard.transform, "SoloPlayButton", _pillSprite, new Vector2(0.07f, 0.05f), new Vector2(0.48f, 0.17f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.86f, 0.56f, 1.0f));
             _playBtnRt = playGo.GetComponent<RectTransform>();
             Button playBtn = playGo.AddComponent<Button>();
             playGo.AddComponent<UIButtonBounce>();
-            CreateIcon(playGo.transform, "PlayIco", _icoPlay, new Vector2(0.20f, 0.22f), new Vector2(0.34f, 0.78f), Color.white);
-            CreateText(playGo.transform, "PlayTxt", "PLAY NOW", 32, TextAnchor.MiddleCenter, Color.white, new Vector2(0.24f, 0f), new Vector2(0.86f, 1f));
+            CreateIcon(playGo.transform, "PlayIco", _icoPlay, new Vector2(0.12f, 0.22f), new Vector2(0.26f, 0.78f), Color.white);
+            CreateText(playGo.transform, "PlayTxt", "SOLO PLAY", 28, TextAnchor.MiddleCenter, Color.white, new Vector2(0.24f, 0f), new Vector2(0.92f, 1f));
             playBtn.onClick.AddListener(delegate { if (TagGameManager.Instance != null) TagGameManager.Instance.StartGame(); });
+
+            GameObject onlineGo = CreateSlicedPanel(titleCard.transform, "OnlineButton", _pillSprite, new Vector2(0.52f, 0.05f), new Vector2(0.93f, 0.17f), Vector2.zero, Vector2.zero, new Color(0.14f, 0.64f, 0.98f, 1.0f));
+            Button onlineBtn = onlineGo.AddComponent<Button>();
+            onlineGo.AddComponent<UIButtonBounce>();
+            CreateIcon(onlineGo.transform, "OnlineIco", _icoFly, new Vector2(0.10f, 0.22f), new Vector2(0.24f, 0.78f), Color.white);
+            CreateText(onlineGo.transform, "OnlineTxt", "ONLINE (4P P2P)", 24, TextAnchor.MiddleCenter, Color.white, new Vector2(0.22f, 0f), new Vector2(0.94f, 1f));
+            onlineBtn.onClick.AddListener(delegate { ShowOnlineLobby(); });
+
+            // Online P2P Lobby Panel
+            BuildOnlineLobbyUI(canvasGo.transform);
 
             // Result Overlay Card
             _resultPanel = CreateRawPanel(canvasGo.transform, "ResultPanel", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0.06f, 0.16f, 0.32f, 0.28f));
-            GameObject resCard = CreateSlicedPanel(_resultPanel.transform, "ResultCard", _cardSprite, new Vector2(0.22f, 0.18f), new Vector2(0.78f, 0.82f), Vector2.zero, Vector2.zero, new Color(0.07f, 0.14f, 0.28f, 0.90f));
-            GameObject resBadge = CreateSlicedPanel(resCard.transform, "ResBadge", _pillSprite, new Vector2(0.30f, 0.78f), new Vector2(0.70f, 0.90f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.82f, 0.52f, 1f));
+            GameObject resCard = CreateSlicedPanel(_resultPanel.transform, "ResultCard", _cardSprite, new Vector2(0.20f, 0.18f), new Vector2(0.80f, 0.82f), Vector2.zero, Vector2.zero, new Color(0.07f, 0.14f, 0.28f, 0.90f));
+            GameObject resBadge = CreateSlicedPanel(resCard.transform, "ResBadge", _pillSprite, new Vector2(0.28f, 0.78f), new Vector2(0.72f, 0.90f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.82f, 0.52f, 1f));
             _resultBadgeBg = resBadge.GetComponent<Image>();
-            _resultBadgeText = CreateText(resBadge.transform, "BadgeTxt", "MISSION CLEAR", 20, TextAnchor.MiddleCenter, Color.white, Vector2.zero, Vector2.one);
+            _resultBadgeText = CreateText(resBadge.transform, "BadgeTxt", "MISSION CLEAR", 20, TextAnchor.MiddleCenter, Color.white, new Vector2(0.06f, 0f), new Vector2(0.94f, 1f));
             _resultTitle = CreateText(resCard.transform, "ResultTitle", "ESCAPED!", 66, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0.50f), new Vector2(0.92f, 0.76f));
             _resultSubtitle = CreateText(resCard.transform, "ResultSub", "", 24, TextAnchor.MiddleCenter, new Color(0.88f, 0.95f, 1f), new Vector2(0.08f, 0.30f), new Vector2(0.92f, 0.46f));
 
-            GameObject retryGo = CreateSlicedPanel(resCard.transform, "RetryButton", _pillSprite, new Vector2(0.26f, 0.08f), new Vector2(0.74f, 0.24f), Vector2.zero, Vector2.zero, new Color(0.16f, 0.76f, 0.98f, 1f));
+            GameObject retryGo = CreateSlicedPanel(resCard.transform, "RetryButton", _pillSprite, new Vector2(0.10f, 0.08f), new Vector2(0.56f, 0.24f), Vector2.zero, Vector2.zero, new Color(0.16f, 0.76f, 0.98f, 1f));
             Button retryBtn = retryGo.AddComponent<Button>();
             retryGo.AddComponent<UIButtonBounce>();
-            CreateIcon(retryGo.transform, "RetryIco", _icoPlay, new Vector2(0.16f, 0.22f), new Vector2(0.30f, 0.78f), Color.white);
-            CreateText(retryGo.transform, "RetryTxt", "PLAY AGAIN", 30, TextAnchor.MiddleCenter, Color.white, new Vector2(0.22f, 0f), new Vector2(0.88f, 1f));
-            retryBtn.onClick.AddListener(delegate { if (TagGameManager.Instance != null) TagGameManager.Instance.StartGame(); });
+            CreateIcon(retryGo.transform, "RetryIco", _icoPlay, new Vector2(0.12f, 0.22f), new Vector2(0.26f, 0.78f), Color.white);
+            CreateText(retryGo.transform, "RetryTxt", "PLAY AGAIN", 26, TextAnchor.MiddleCenter, Color.white, new Vector2(0.24f, 0f), new Vector2(0.92f, 1f));
+            retryBtn.onClick.AddListener(delegate
+            {
+                if (P2PNetworkManager.Instance != null && P2PNetworkManager.Instance.IsOnlineActive)
+                {
+                    if (P2PNetworkManager.Instance.IsHost) P2PNetworkManager.Instance.HostStartMatch();
+                    else ShowOnlineLobby();
+                }
+                else if (TagGameManager.Instance != null)
+                {
+                    TagGameManager.Instance.StartGame();
+                }
+            });
+
+            GameObject homeGo = CreateSlicedPanel(resCard.transform, "HomeButton", _pillSprite, new Vector2(0.60f, 0.08f), new Vector2(0.90f, 0.24f), Vector2.zero, Vector2.zero, new Color(0.24f, 0.32f, 0.48f, 0.96f));
+            Button homeBtn = homeGo.AddComponent<Button>();
+            homeGo.AddComponent<UIButtonBounce>();
+            CreateText(homeGo.transform, "HomeTxt", "TITLE", 24, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0f), new Vector2(0.92f, 1f));
+            homeBtn.onClick.AddListener(delegate
+            {
+                if (P2PNetworkManager.Instance != null && P2PNetworkManager.Instance.IsOnlineActive) P2PNetworkManager.Instance.LeaveRoom();
+                ShowTitle();
+            });
             _resultPanel.SetActive(false);
+        }
+
+        private void BuildOnlineLobbyUI(Transform canvasTransform)
+        {
+            _lobbyPanel = CreateRawPanel(canvasTransform, "LobbyPanel", Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Color(0.08f, 0.24f, 0.48f, 0.22f));
+            GameObject card = CreateSlicedPanel(_lobbyPanel.transform, "LobbyCard", _cardSprite, new Vector2(0.14f, 0.10f), new Vector2(0.86f, 0.90f), Vector2.zero, Vector2.zero, new Color(0.07f, 0.14f, 0.28f, 0.90f));
+
+            GameObject headPill = CreateSlicedPanel(card.transform, "LobbyBadge", _pillSprite, new Vector2(0.24f, 0.84f), new Vector2(0.76f, 0.94f), Vector2.zero, Vector2.zero, new Color(0.12f, 0.72f, 0.98f, 0.98f));
+            _lobbyRoomText = CreateText(headPill.transform, "RoomTxt", "WEB-RTC DIRECT P2P (MAX 4P)", 22, TextAnchor.MiddleCenter, Color.white, new Vector2(0.06f, 0f), new Vector2(0.94f, 1f));
+
+            _lobbyStatusText = CreateText(card.transform, "LobbyStatus", "Create a room or enter friend's room code", 22, TextAnchor.MiddleCenter, new Color(0.68f, 0.94f, 1.0f), new Vector2(0.06f, 0.70f), new Vector2(0.94f, 0.82f));
+            _lobbyRosterText = CreateText(card.transform, "LobbyRoster", "Players: 0 / 4", 20, TextAnchor.MiddleCenter, Color.white, new Vector2(0.06f, 0.56f), new Vector2(0.94f, 0.68f));
+
+            GameObject createGo = CreateSlicedPanel(card.transform, "CreateRoomBtn", _pillSprite, new Vector2(0.10f, 0.32f), new Vector2(0.48f, 0.48f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.86f, 0.56f, 1.0f));
+            _lobbyCreateBtn = createGo.AddComponent<Button>();
+            createGo.AddComponent<UIButtonBounce>();
+            CreateText(createGo.transform, "Txt", "CREATE ROOM", 24, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0f), new Vector2(0.92f, 1f));
+            _lobbyCreateBtn.onClick.AddListener(delegate { if (P2PNetworkManager.Instance != null) P2PNetworkManager.Instance.CreateRoom(); });
+
+            GameObject joinGo = CreateSlicedPanel(card.transform, "JoinRoomBtn", _pillSprite, new Vector2(0.52f, 0.32f), new Vector2(0.90f, 0.48f), Vector2.zero, Vector2.zero, new Color(0.16f, 0.62f, 0.98f, 1.0f));
+            _lobbyJoinBtn = joinGo.AddComponent<Button>();
+            joinGo.AddComponent<UIButtonBounce>();
+            CreateText(joinGo.transform, "Txt", "JOIN ROOM CODE", 24, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0f), new Vector2(0.92f, 1f));
+            _lobbyJoinBtn.onClick.AddListener(delegate { if (P2PNetworkManager.Instance != null) P2PNetworkManager.Instance.PromptAndJoinRoom(); });
+
+            GameObject copyGo = CreateSlicedPanel(card.transform, "CopyLinkBtn", _pillSprite, new Vector2(0.08f, 0.36f), new Vector2(0.48f, 0.50f), Vector2.zero, Vector2.zero, new Color(0.98f, 0.68f, 0.14f, 1.0f));
+            _lobbyCopyBtn = copyGo.AddComponent<Button>();
+            copyGo.AddComponent<UIButtonBounce>();
+            CreateText(copyGo.transform, "Txt", "COPY INVITE URL", 21, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0f), new Vector2(0.92f, 1f));
+            _lobbyCopyBtn.onClick.AddListener(delegate { if (P2PNetworkManager.Instance != null) P2PNetworkManager.Instance.CopyInviteLink(); });
+
+            GameObject modeGo = CreateSlicedPanel(card.transform, "ModeBtn", _pillSprite, new Vector2(0.52f, 0.36f), new Vector2(0.92f, 0.50f), Vector2.zero, Vector2.zero, new Color(0.44f, 0.36f, 0.92f, 1.0f));
+            _lobbyModeBtn = modeGo.AddComponent<Button>();
+            modeGo.AddComponent<UIButtonBounce>();
+            _lobbyModeText = CreateText(modeGo.transform, "Txt", "MODE: CO-OP", 20, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0f), new Vector2(0.92f, 1f));
+            _lobbyModeBtn.onClick.AddListener(delegate { if (P2PNetworkManager.Instance != null) P2PNetworkManager.Instance.ToggleMode(); });
+
+            GameObject startGo = CreateSlicedPanel(card.transform, "StartMatchBtn", _pillSprite, new Vector2(0.28f, 0.18f), new Vector2(0.72f, 0.32f), Vector2.zero, Vector2.zero, new Color(0.10f, 0.86f, 0.56f, 1.0f));
+            _lobbyStartBtn = startGo.AddComponent<Button>();
+            startGo.AddComponent<UIButtonBounce>();
+            CreateText(startGo.transform, "Txt", "START ONLINE MATCH", 24, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0f), new Vector2(0.92f, 1f));
+            _lobbyStartBtn.onClick.AddListener(delegate { if (P2PNetworkManager.Instance != null) P2PNetworkManager.Instance.HostStartMatch(); });
+
+            GameObject backGo = CreateSlicedPanel(card.transform, "BackBtn", _pillSprite, new Vector2(0.36f, 0.04f), new Vector2(0.64f, 0.14f), Vector2.zero, Vector2.zero, new Color(0.26f, 0.32f, 0.44f, 0.95f));
+            Button backBtn = backGo.AddComponent<Button>();
+            backGo.AddComponent<UIButtonBounce>();
+            CreateText(backGo.transform, "Txt", "BACK", 20, TextAnchor.MiddleCenter, Color.white, new Vector2(0.08f, 0f), new Vector2(0.92f, 1f));
+            backBtn.onClick.AddListener(delegate
+            {
+                if (P2PNetworkManager.Instance != null && P2PNetworkManager.Instance.IsOnlineActive) P2PNetworkManager.Instance.LeaveRoom();
+                ShowTitle();
+            });
+
+            _lobbyPanel.SetActive(false);
         }
 
         private void CreateTitleFeaturePill(Transform parent, string name, Vector2 aMin, Vector2 aMax, Color bgCol, Sprite ico, string txt)

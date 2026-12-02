@@ -23,20 +23,23 @@ namespace MinatoTag
         public float vehicleBoostDuration = 0.45f;
         public float vehicleBoostBonus = 14.0f;
 
-        [Header("20s Flight (5s Active)")]
+        [Header("20s Flight (5s Active / 10s Sky-Drop)")]
         public float flightCooldown = 20.0f;
         public float flightDuration = 5.0f;
-        public float flightSpeed = 23.0f;
-        public float flightAscendSpeed = 13.0f;
+        public float flightSpeed = 24.0f;
+        public float flightAscendSpeed = 13.5f;
 
         [Header("City Playable Bounds")]
         public Vector2 boundsMin = new Vector2(-840f, -820f);
         public Vector2 boundsMax = new Vector2(820f, 880f);
 
+        public bool isOnlineOni;
+
         private CharacterController _cc;
         private Transform _runnerVisual;
         private Transform _armL, _armR, _legL, _legR;
         private Quaternion _armLBase, _armRBase, _legLBase, _legRBase;
+        private GameObject _oniBeacon;
 
         private VehicleMount _currentVehicle;
         private VehicleMount _nearestVehicle;
@@ -51,6 +54,7 @@ namespace MinatoTag
 
         private float _flightCooldownTimer;
         private float _flightActiveTimer;
+        private float _currentFlightDuration = 5.0f;
         private bool _wasFlying;
 
         private float _walkCycle;
@@ -69,6 +73,7 @@ namespace MinatoTag
         private ParticleSystem _jumpVfx;
         private ParticleSystem _dashVfx;
         private ParticleSystem _flyVfx;
+        private static Texture2D _softParticleTex;
 
         public bool IsRiding => _currentVehicle != null;
         public VehicleMount CurrentVehicle => _currentVehicle;
@@ -90,6 +95,7 @@ namespace MinatoTag
 
         public bool IsFlying => _flightActiveTimer > 0f;
         public float FlightTimeRemaining => _flightActiveTimer;
+        public float CurrentFlightDuration => Mathf.Max(0.1f, _currentFlightDuration);
         public float FlightCooldownRemaining => _flightCooldownTimer;
         public float FlightReadyRatio => flightCooldown <= 0f ? 1f : 1f - Mathf.Clamp01(_flightCooldownTimer / flightCooldown);
         public bool IsFlightReady => !IsFlying && _flightCooldownTimer <= 0.01f;
@@ -130,6 +136,50 @@ namespace MinatoTag
             if (_armR != null) _armRBase = _armR.localRotation;
             if (_legL != null) _legLBase = _legL.localRotation;
             if (_legR != null) _legRBase = _legR.localRotation;
+
+            // Optional floating Oni crown beacon for online PvP Oni player
+            if (_oniBeacon == null)
+            {
+                _oniBeacon = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                _oniBeacon.name = "LocalOniBeacon";
+                Destroy(_oniBeacon.GetComponent<Collider>());
+                _oniBeacon.transform.SetParent(transform, false);
+                _oniBeacon.transform.localPosition = new Vector3(0f, 2.5f, 0f);
+                _oniBeacon.transform.localScale = Vector3.one * 0.48f;
+                Renderer br = _oniBeacon.GetComponent<Renderer>();
+                Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+                if (br != null && urpLit != null)
+                {
+                    Material bm = new Material(urpLit);
+                    Color red = new Color(1.0f, 0.16f, 0.12f, 1f);
+                    bm.SetColor("_BaseColor", red);
+                    bm.EnableKeyword("_EMISSION");
+                    bm.SetColor("_EmissionColor", red * 2.4f);
+                    br.sharedMaterial = bm;
+                }
+                _oniBeacon.SetActive(false);
+            }
+        }
+
+        public void SetOnlineOniRole(bool oni)
+        {
+            isOnlineOni = oni;
+            if (_oniBeacon != null) _oniBeacon.SetActive(oni);
+            if (_runnerVisual == null) return;
+
+            Color tint = oni ? new Color(0.95f, 0.14f, 0.14f, 1f) : new Color(0.22f, 0.68f, 0.98f, 1f);
+            Renderer[] rends = _runnerVisual.GetComponentsInChildren<Renderer>();
+            for (int i = 0; i < rends.Length; i++)
+            {
+                string n = rends[i].gameObject.name;
+                if (n == "Torso" || n == "Arm_L" || n == "Arm_R" || n == "Cap")
+                {
+                    MaterialPropertyBlock mpb = new MaterialPropertyBlock();
+                    rends[i].GetPropertyBlock(mpb);
+                    if (oni || n != "Cap") mpb.SetColor("_BaseColor", tint);
+                    rends[i].SetPropertyBlock(mpb);
+                }
+            }
         }
 
         public void SetPlaying(bool playing)
@@ -167,6 +217,7 @@ namespace MinatoTag
             _dashActiveTimer = 0f;
             _flightCooldownTimer = 0f;
             _flightActiveTimer = 0f;
+            _currentFlightDuration = flightDuration;
             _wasFlying = false;
             _touchMove = Vector2.zero;
             _jumpHeld = false;
@@ -176,6 +227,23 @@ namespace MinatoTag
 
             ConfigureFootCollider();
             ResetLimbs();
+        }
+
+        public void StartInitialSkyFlight(float duration = 10.0f)
+        {
+            if (_currentVehicle != null)
+            {
+                DismountVehicle(false);
+            }
+            _currentFlightDuration = duration;
+            _flightActiveTimer = duration;
+            _flightCooldownTimer = flightCooldown;
+            _wasFlying = true;
+            _verticalVelocity = -0.5f;
+            _airHorizontalVelocity = transform.forward * (flightSpeed * 0.55f);
+
+            if (_flyVfx != null) _flyVfx.Play();
+            if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayFlyStart();
         }
 
         public void SetTouchMove(Vector2 move) { _touchMove = Vector2.ClampMagnitude(move, 1f); }
@@ -262,7 +330,7 @@ namespace MinatoTag
 
             _jumpQueued = false;
             ClampToCityArena();
-            GuardAgainstInteriorTrap();
+            GuardAgainstUnderRoadOrInterior();
         }
 
         private void ReadKeyboardInputs()
@@ -309,6 +377,7 @@ namespace MinatoTag
 
         private void UpdateFootMovement(Vector2 moveInput, float dt)
         {
+            float activeWalk = isOnlineOni ? walkSpeed * 1.16f : walkSpeed;
             Vector3 desiredDir = GetCameraRelativeDirection(moveInput);
             if (_dashActiveTimer > 0f)
             {
@@ -329,13 +398,13 @@ namespace MinatoTag
                     if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayJump();
                 }
 
-                Vector3 targetHoriz = desiredDir * walkSpeed;
+                Vector3 targetHoriz = desiredDir * activeWalk;
                 _airHorizontalVelocity = Vector3.MoveTowards(_airHorizontalVelocity, targetHoriz, 52f * dt);
             }
             else
             {
-                Vector3 airControl = desiredDir * walkSpeed;
-                float controlRate = _airHorizontalVelocity.magnitude > walkSpeed + 1f ? 9f : 24f;
+                Vector3 airControl = desiredDir * activeWalk;
+                float controlRate = _airHorizontalVelocity.magnitude > activeWalk + 1f ? 9f : 24f;
                 _airHorizontalVelocity = Vector3.MoveTowards(_airHorizontalVelocity, airControl, controlRate * dt);
             }
 
@@ -360,7 +429,7 @@ namespace MinatoTag
             Vector3 targetVel = _dashActiveTimer > 0f ? (_dashDir * activeSpeed) : (desiredDir * activeSpeed);
             _airHorizontalVelocity = Vector3.MoveTowards(_airHorizontalVelocity, targetVel, 46f * dt);
 
-            float targetVert = 1.6f; // Gentle hover buoyancy
+            float targetVert = -0.35f; // Gentle glide; swoop via camera pitch or C key
             Keyboard kb = Keyboard.current;
             bool kbSpace = kb != null && kb.spaceKey.isPressed;
             bool kbDown = kb != null && (kb.cKey.isPressed || kb.xKey.isPressed);
@@ -370,21 +439,20 @@ namespace MinatoTag
             }
             else if (kbDown)
             {
-                targetVert = -11.0f;
+                targetVert = -18.0f;
             }
             else if (moveInput.sqrMagnitude > 0.08f && Camera.main != null)
             {
                 float pitchY = Camera.main.transform.forward.y;
-                targetVert = Mathf.Clamp(pitchY * 14f + 1.5f, -6f, 10f);
+                targetVert = Mathf.Clamp(pitchY * 22f + 0.5f, -18f, 12f);
             }
 
-            // Initial upward lift during first 0.45s of activation
-            if (flightDuration - _flightActiveTimer < 0.45f)
+            if (_currentFlightDuration <= 6f && (_currentFlightDuration - _flightActiveTimer) < 0.45f)
             {
                 targetVert = Mathf.Max(targetVert, 11.5f);
             }
 
-            _verticalVelocity = Mathf.MoveTowards(_verticalVelocity, targetVert, 34f * dt);
+            _verticalVelocity = Mathf.MoveTowards(_verticalVelocity, targetVert, 36f * dt);
 
             if (desiredDir.sqrMagnitude > 0.01f)
             {
@@ -435,7 +503,6 @@ namespace MinatoTag
                 _forwardSpeed = Mathf.MoveTowards(_forwardSpeed, 0f, coastDecel * dt);
             }
 
-            // Car hood wall guard to prevent corner clipping at high speed
             if (v.kind == VehicleKind.Car && _forwardSpeed > 4f)
             {
                 RaycastHit hoodHit;
@@ -480,6 +547,7 @@ namespace MinatoTag
                 DismountVehicle(false);
             }
 
+            _currentFlightDuration = flightDuration;
             _flightActiveTimer = flightDuration;
             _flightCooldownTimer = flightCooldown;
             _wasFlying = true;
@@ -550,7 +618,7 @@ namespace MinatoTag
 
         private void MountVehicle(VehicleMount v)
         {
-            if (v == null || v.isOccupied) return;
+            if (v == null || v.IsBusy) return;
             _currentVehicle = v;
             v.isOccupied = true;
             v.SetPromptHighlighted(false);
@@ -566,6 +634,8 @@ namespace MinatoTag
             v.transform.SetParent(transform, false);
             v.transform.localPosition = Vector3.zero;
             v.transform.localRotation = Quaternion.identity;
+
+            if (_oniBeacon != null) _oniBeacon.transform.localPosition = new Vector3(0f, 2.75f, 0f);
 
             _forwardSpeed = Mathf.Max(0f, Vector3.Dot(_airHorizontalVelocity, transform.forward));
             _airHorizontalVelocity = Vector3.zero;
@@ -617,6 +687,7 @@ namespace MinatoTag
                 _runnerVisual.localPosition = Vector3.zero;
                 _runnerVisual.localRotation = Quaternion.identity;
             }
+            if (_oniBeacon != null) _oniBeacon.transform.localPosition = new Vector3(0f, 2.5f, 0f);
             ResetLimbs();
             _airHorizontalVelocity = transform.forward * Mathf.Clamp(_forwardSpeed * 0.5f, 0f, walkSpeed);
             _forwardSpeed = 0f;
@@ -642,7 +713,7 @@ namespace MinatoTag
                 float bestDist = 5.2f;
                 foreach (VehicleMount v in TagGameManager.AllVehicles)
                 {
-                    if (v == null || v.isOccupied) continue;
+                    if (v == null || v.IsBusy) continue;
                     float d = Vector3.Distance(transform.position, v.transform.position);
                     if (d < bestDist)
                     {
@@ -705,22 +776,39 @@ namespace MinatoTag
             }
         }
 
-        private void GuardAgainstInteriorTrap()
+        private void GuardAgainstUnderRoadOrInterior()
         {
-            if (!_cc.isGrounded) return;
-
             Vector3 p = transform.position;
             bool prevBack = Physics.queriesHitBackfaces;
             Physics.queriesHitBackfaces = true;
+
+            // 1. Prevent sneaking/slipping underneath elevated roads when not flying
+            if (!IsFlying)
+            {
+                RaycastHit roadUp;
+                if (Physics.Raycast(p + Vector3.up * 0.45f, Vector3.up, out roadUp, 5.5f, 1 << 7, QueryTriggerInteraction.Ignore))
+                {
+                    if (roadUp.collider.name.StartsWith("Road_") && Vector3.Dot(roadUp.normal, Vector3.up) > 0.35f)
+                    {
+                        Physics.queriesHitBackfaces = prevBack;
+                        _cc.enabled = false;
+                        transform.position = new Vector3(p.x, roadUp.point.y + 0.14f, p.z);
+                        _cc.enabled = true;
+                        if (_verticalVelocity < 0f) _verticalVelocity = 0f;
+                        return;
+                    }
+                }
+            }
+
+            // 2. Prevent slipping underneath hollow building bottoms or inside walls
             RaycastHit upHit;
-            bool hitAbove = Physics.Raycast(p + Vector3.up * 0.9f, Vector3.up, out upHit, 60f, 1 << 6, QueryTriggerInteraction.Ignore);
+            bool hitAbove = Physics.Raycast(p + Vector3.up * 0.85f, Vector3.up, out upHit, 60f, 1 << 6, QueryTriggerInteraction.Ignore);
             Physics.queriesHitBackfaces = prevBack;
 
-            if (hitAbove && upHit.collider.name.StartsWith("bldg_") && Vector3.Dot(upHit.normal, Vector3.up) > 0.45f)
+            if (hitAbove && upHit.collider.name.StartsWith("bldg_") && Vector3.Dot(upHit.normal, Vector3.up) > 0.38f)
             {
-                // Confirm we are NOT on an open road overpass
                 RaycastHit roadHit;
-                bool overRoad = Physics.Raycast(p + Vector3.up * 0.6f, Vector3.down, out roadHit, 3.0f, 1 << 7, QueryTriggerInteraction.Ignore)
+                bool overRoad = Physics.Raycast(p + Vector3.up * 0.6f, Vector3.down, out roadHit, 3.5f, 1 << 7, QueryTriggerInteraction.Ignore)
                     && roadHit.collider.name.StartsWith("Road_");
                 if (!overRoad && _hasSafePos)
                 {
@@ -731,7 +819,7 @@ namespace MinatoTag
                     return;
                 }
             }
-            else if (!hitAbove)
+            else if (_cc.isGrounded && !hitAbove)
             {
                 _lastSafeExteriorPos = p;
                 _hasSafePos = true;
@@ -797,8 +885,6 @@ namespace MinatoTag
             _dashVfx = CreateBurstVfx("DashVFX", new Vector3(0f, 0.8f, 0f), new Color(1.0f, 0.86f, 0.25f, 1f), 180f, 6.0f, 18, false);
             _flyVfx = CreateBurstVfx("FlyTrailVFX", new Vector3(0f, 0.9f, -0.2f), new Color(0.28f, 0.96f, 0.82f, 1f), 180f, 2.8f, 0, true);
         }
-
-        private static Texture2D _softParticleTex;
 
         private static Texture2D GetSoftParticleTexture()
         {

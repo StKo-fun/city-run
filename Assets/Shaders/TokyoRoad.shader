@@ -73,6 +73,19 @@ Shader "MinatoTag/TokyoRoad"
             {
                 half3 nWS = normalize(input.normalWS);
                 half3 texCol = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).rgb;
+                half texLuma = dot(texCol, half3(0.3, 0.59, 0.11));
+
+                // Vertical road retaining walls rendered cleanly as sunlit concrete
+                if (abs(nWS.y) < 0.5h)
+                {
+                    half3 wallCol = half3(0.45, 0.47, 0.50) * lerp(0.92h, 1.06h, texLuma) * _BaseColor.rgb;
+                    float4 shadowCoordW = TransformWorldToShadowCoord(input.positionWS);
+                    Light mainLightW = GetMainLight(shadowCoordW);
+                    half ndotlW = saturate(dot(nWS, mainLightW.direction));
+                    half shadowW = lerp(0.54h, 1.0h, mainLightW.shadowAttenuation);
+                    half3 litWall = wallCol * (SampleSH(nWS) * 0.44h + mainLightW.color * (ndotlW * shadowW * 0.44h));
+                    return half4(MixFog(litWall, input.fogFactor), 1.0h);
+                }
 
                 float2 dataUV = saturate(float2((input.positionWS.x + 900.0) / 1800.0, (input.positionWS.z + 900.0) / 2000.0));
                 float4 rd = SAMPLE_TEXTURE2D(_RoadDataMap, sampler_RoadDataMap, dataUV);
@@ -82,7 +95,6 @@ Shader "MinatoTag/TokyoRoad"
                 float centerLine = rd.b;
 
                 // Bright clean daylight slate-gray Tokyo asphalt (Linear)
-                half texLuma = dot(texCol, half3(0.3, 0.59, 0.11));
                 half grain = lerp(0.88h, 1.12h, texLuma);
                 half3 asphaltCol = half3(0.14, 0.15, 0.175) * grain;
                 half smooth = _Smoothness;

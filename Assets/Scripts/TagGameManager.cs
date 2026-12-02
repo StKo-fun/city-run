@@ -33,26 +33,38 @@ namespace MinatoTag
         private readonly List<OniChaser> _oniList = new List<OniChaser>();
         private readonly List<Vector3> _carSpawns = new List<Vector3>();
         private readonly List<Vector3> _bikeSpawns = new List<Vector3>();
-        private Vector3 _playerSpawn;
+        private Vector3 _playerTitleSpawn;
         private Quaternion _playerSpawnRot = Quaternion.identity;
 
         private GameState _state = GameState.Title;
         private float _remainingTime;
         private float _peakAltitude;
+        private bool _onlinePvpActive;
 
         public GameState State => _state;
         public float RemainingTime => _remainingTime;
+        public PlayerTagController LocalPlayer => _player;
+
         public float NearestOniDistance
         {
             get
             {
-                if (_player == null || _oniList.Count == 0) return 999f;
+                if (_player == null) return 999f;
                 float best = 999f;
                 for (int i = 0; i < _oniList.Count; i++)
                 {
-                    if (_oniList[i] == null) continue;
+                    if (_oniList[i] == null || !_oniList[i].gameObject.activeInHierarchy) continue;
                     float d = Vector3.Distance(_player.transform.position, _oniList[i].transform.position);
                     if (d < best) best = d;
+                }
+                if (_onlinePvpActive && P2PNetworkManager.Instance != null && !_player.isOnlineOni)
+                {
+                    foreach (KeyValuePair<string, P2PNetworkManager.PeerStatePacket> kv in P2PNetworkManager.Instance.RemoteStates)
+                    {
+                        if (!kv.Value.oni) continue;
+                        float d = Vector3.Distance(_player.transform.position, new Vector3(kv.Value.x, kv.Value.y, kv.Value.z));
+                        if (d < best) best = d;
+                    }
                 }
                 return best;
             }
@@ -92,15 +104,55 @@ namespace MinatoTag
 
         public void StartGame()
         {
+            _onlinePvpActive = false;
+            StartMatchInternal(UnityEngine.Random.Range(1000, 999999), true, false);
+        }
+
+        public void StartOnlineMatch(int seed, P2PNetworkManager.OnlineMode mode, string oniPeerId)
+        {
+            bool pvp = mode == P2PNetworkManager.OnlineMode.PvpTag;
+            _onlinePvpActive = pvp;
+            bool localIsOni = pvp && P2PNetworkManager.Instance != null && P2PNetworkManager.Instance.LocalPeerId == oniPeerId;
+            StartMatchInternal(seed, !pvp, localIsOni);
+        }
+
+        private void StartMatchInternal(int skySeed, bool enableAiOni, bool localIsOni)
+        {
             _state = GameState.Playing;
             _remainingTime = surviveDuration;
-            _peakAltitude = _playerSpawn.y;
 
-            _player.ResetState(_playerSpawn, _playerSpawnRot);
-            _player.SetPlaying(true);
-
+            // Reset vehicles and Oni cleanly first
+            for (int i = 0; i < _oniList.Count; i++)
+            {
+                if (_oniList[i] != null) _oniList[i].ResetAndDismount();
+            }
             RepositionVehicles();
-            RepositionOniChasers();
+
+            Vector3 skyPos;
+            Quaternion skyRot;
+            PickRandomSkySpawn(skySeed, out skyPos, out skyRot);
+            _peakAltitude = skyPos.y;
+
+            _player.ResetState(skyPos, skyRot);
+            _player.SetOnlineOniRole(localIsOni);
+            _player.SetPlaying(true);
+            _player.StartInitialSkyFlight(10.0f); // First 10s free panoramic flight!
+
+            if (enableAiOni)
+            {
+                RepositionOniChasers();
+            }
+            else
+            {
+                for (int i = 0; i < _oniList.Count; i++)
+                {
+                    if (_oniList[i] != null)
+                    {
+                        _oniList[i].SetActive(false);
+                        _oniList[i].gameObject.SetActive(false);
+                    }
+                }
+            }
 
             if (_camCtrl != null) _camCtrl.SetOverviewMode(false);
             if (_hud != null) _hud.ShowGameplay();
@@ -114,6 +166,10 @@ namespace MinatoTag
             for (int i = 0; i < _oniList.Count; i++)
             {
                 if (_oniList[i] != null) _oniList[i].SetActive(false);
+            }
+            if (P2PNetworkManager.Instance != null && P2PNetworkManager.Instance.IsOnlineActive)
+            {
+                P2PNetworkManager.Instance.SendLocalCaughtEvent();
             }
             if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayCaught();
             if (_hud != null) _hud.ShowResult(false, surviveDuration - _remainingTime, _peakAltitude);
@@ -129,25 +185,70 @@ namespace MinatoTag
                 _peakAltitude = _player.transform.position.y;
             }
 
+            // Online PvP Oni catch check
+            if (_onlinePvpActive && _player != null && _player.isOnlineOni && P2PNetworkManager.Instance != null)
+            {
+                string targetId;
+                Vector3 runnerPos = P2PNetworkManager.Instance.GetNearestAliveRunnerPos(_player.transform.position, out targetId);
+                if (!string.IsNullOrEmpty(targetId) && Vector3.Distance(_player.transform.position, runnerPos) <= 2.3f)
+                {
+                    P2PNetworkManager.Instance.SendTagCatch(targetId);
+                    _remainingTime = 0f;
+                    _state = GameState.Won;
+                    _player.SetPlaying(false);
+                    if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayWin();
+                    if (_hud != null) _hud.ShowResult(true, surviveDuration, _peakAltitude);
+                    return;
+                }
+            }
+
             if (_remainingTime <= 0f)
             {
                 _remainingTime = 0f;
-                _state = GameState.Won;
+                bool won = !(_onlinePvpActive && _player != null && _player.isOnlineOni);
+                _state = won ? GameState.Won : GameState.Caught;
                 _player.SetPlaying(false);
                 for (int i = 0; i < _oniList.Count; i++)
                 {
                     if (_oniList[i] != null) _oniList[i].SetActive(false);
                 }
-                if (ProceduralSFX.Instance != null) ProceduralSFX.Instance.PlayWin();
-                if (_hud != null) _hud.ShowResult(true, surviveDuration, _peakAltitude);
+                if (ProceduralSFX.Instance != null)
+                {
+                    if (won) ProceduralSFX.Instance.PlayWin();
+                    else ProceduralSFX.Instance.PlayCaught();
+                }
+                if (_hud != null) _hud.ShowResult(won, surviveDuration, _peakAltitude);
             }
+        }
+
+        private void PickRandomSkySpawn(int seed, out Vector3 skyPos, out Quaternion skyRot)
+        {
+            System.Random rng = new System.Random(seed);
+            float sx = Mathf.Lerp(-420f, 420f, (float)rng.NextDouble());
+            float sz = Mathf.Lerp(-460f, 380f, (float)rng.NextDouble());
+
+            // Offset slightly away from exact center of Tokyo Tower / tallest spires if hitting extreme height
+            RaycastHit hit;
+            float groundOrRoofY = 25f;
+            if (Physics.Raycast(new Vector3(sx, 450f, sz), Vector3.down, out hit, 500f, (1 << 6) | (1 << 7), QueryTriggerInteraction.Ignore))
+            {
+                groundOrRoofY = hit.point.y;
+            }
+            float skyY = Mathf.Clamp(Mathf.Max(195f, groundOrRoofY + 65f), 195f, 340f);
+            skyPos = new Vector3(sx, skyY, sz);
+
+            // Face toward Tokyo Tower / Minato skyline center so the panoramic view looks incredible on start
+            Vector3 lookTarget = new Vector3(-40f, 95f, -260f);
+            Vector3 flat = lookTarget - skyPos;
+            flat.y = 0f;
+            if (flat.sqrMagnitude < 25f) flat = Vector3.forward;
+            skyRot = Quaternion.LookRotation(flat.normalized, Vector3.up);
         }
 
         private void SetupPlayer()
         {
-            // Spawn on a real Road_Chunk street facing Tokyo Tower
-            _playerSpawn = FindValidRoadSpot(new Vector2(125f, -355f), 2.8f, 65f);
-            Vector3 toTower = new Vector3(-70f, _playerSpawn.y, -490f) - _playerSpawn;
+            _playerTitleSpawn = FindValidRoadSpot(new Vector2(125f, -355f), 2.8f, 65f);
+            Vector3 toTower = new Vector3(-70f, _playerTitleSpawn.y, -490f) - _playerTitleSpawn;
             toTower.y = 0f;
             if (toTower.sqrMagnitude > 1f)
             {
@@ -155,7 +256,7 @@ namespace MinatoTag
             }
 
             GameObject pGo = new GameObject("Player");
-            pGo.transform.position = _playerSpawn;
+            pGo.transform.position = _playerTitleSpawn;
             pGo.transform.rotation = _playerSpawnRot;
             pGo.AddComponent<CharacterController>();
             _player = pGo.AddComponent<PlayerTagController>();
@@ -177,19 +278,18 @@ namespace MinatoTag
 
             Color[] carColors = new Color[]
             {
-                new Color(0.98f, 0.80f, 0.12f), // Tokyo Taxi Yellow
-                new Color(0.14f, 0.68f, 0.98f), // Sky Cyan
-                new Color(0.95f, 0.28f, 0.24f), // Coral Red
-                new Color(0.98f, 0.48f, 0.14f), // Sunny Orange
-                new Color(0.20f, 0.84f, 0.56f), // Fresh Mint
-                new Color(0.22f, 0.48f, 0.96f), // Sport Blue
-                new Color(0.96f, 0.97f, 0.99f), // Pearl White
-                new Color(0.68f, 0.44f, 0.96f), // Neon Lavender
+                new Color(0.98f, 0.80f, 0.12f),
+                new Color(0.14f, 0.68f, 0.98f),
+                new Color(0.95f, 0.28f, 0.24f),
+                new Color(0.98f, 0.48f, 0.14f),
+                new Color(0.20f, 0.84f, 0.56f),
+                new Color(0.22f, 0.48f, 0.96f),
+                new Color(0.96f, 0.97f, 0.99f),
+                new Color(0.68f, 0.44f, 0.96f),
             };
 
-            // Guarantee 1 car and 1 bicycle near player start on real road
-            Vector3 nearCar = FindValidRoadSpot(new Vector2(_playerSpawn.x + 12f, _playerSpawn.z + 10f), 2.5f, 35f);
-            Vector3 nearBike = FindValidRoadSpot(new Vector2(_playerSpawn.x - 10f, _playerSpawn.z + 8f), 1.4f, 30f);
+            Vector3 nearCar = FindValidRoadSpot(new Vector2(_playerTitleSpawn.x + 12f, _playerTitleSpawn.z + 10f), 2.5f, 35f);
+            Vector3 nearBike = FindValidRoadSpot(new Vector2(_playerTitleSpawn.x - 10f, _playerTitleSpawn.z + 8f), 1.4f, 30f);
             _carSpawns.Add(nearCar);
             _bikeSpawns.Add(nearBike);
 
@@ -275,9 +375,7 @@ namespace MinatoTag
             {
                 VehicleMount v = AllVehicles[i];
                 if (v == null) continue;
-                v.isOccupied = false;
-                v.transform.SetParent(null, false);
-                v.ResetVisualTilt();
+                v.ClearOccupancy();
                 if (v.kind == VehicleKind.Car && carIdx < _carSpawns.Count)
                 {
                     v.transform.position = _carSpawns[carIdx];
@@ -305,7 +403,7 @@ namespace MinatoTag
 
             for (int i = 0; i < targetOniCount; i++)
             {
-                Vector2 targetXZ = new Vector2(_playerSpawn.x, _playerSpawn.z) + offsets[i % offsets.Length];
+                Vector2 targetXZ = new Vector2(_playerTitleSpawn.x, _playerTitleSpawn.z) + offsets[i % offsets.Length];
                 Vector3 pos = FindValidRoadSpot(targetXZ, 1.5f, 50f);
                 GameObject oniGo = new GameObject("Oni_" + i);
                 oniGo.transform.position = pos;
@@ -333,8 +431,10 @@ namespace MinatoTag
             for (int i = 0; i < _oniList.Count; i++)
             {
                 if (_oniList[i] == null) continue;
-                Vector2 targetXZ = new Vector2(_playerSpawn.x, _playerSpawn.z) + offsets[i % offsets.Length];
-                _oniList[i].transform.position = FindValidRoadSpot(targetXZ, 1.5f, 50f);
+                _oniList[i].gameObject.SetActive(true);
+                _oniList[i].ResetAndDismount();
+                Vector2 targetXZ = new Vector2(_player.transform.position.x, _player.transform.position.z) + offsets[i % offsets.Length];
+                _oniList[i].transform.position = FindValidRoadSpot(targetXZ, 1.5f, 60f);
                 _oniList[i].SetActive(true);
             }
         }

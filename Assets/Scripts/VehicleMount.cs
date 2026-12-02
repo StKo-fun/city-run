@@ -21,6 +21,9 @@ namespace MinatoTag
         public float visualTiltAngle = 0f;
         public Vector3 seatLocalPos = new Vector3(0f, 0.55f, 0.05f);
         public bool isOccupied;
+        public bool isOccupiedByOni;
+
+        public bool IsBusy => isOccupied || isOccupiedByOni;
 
         private Transform _modelRoot;
         private Quaternion _modelBaseRot = Quaternion.identity;
@@ -108,6 +111,15 @@ namespace MinatoTag
             {
                 _highlightRing.SetActive(active);
             }
+        }
+
+        public void ClearOccupancy()
+        {
+            isOccupied = false;
+            isOccupiedByOni = false;
+            SetPromptHighlighted(false);
+            ResetVisualTilt();
+            transform.SetParent(null, true);
         }
 
         public void SetBodyColor(Color bodyColor)
