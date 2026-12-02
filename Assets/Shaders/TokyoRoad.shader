@@ -4,7 +4,6 @@ Shader "MinatoTag/TokyoRoad"
     {
         _BaseMap ("Asphalt Albedo", 2D) = "white" {}
         _RoadDataMap ("Road Data Map", 2D) = "black" {}
-        _RoadDirMap ("Road Dir Map", 2D) = "black" {}
         _BaseColor ("Base Color", Color) = (1, 1, 1, 1)
         _Smoothness ("Smoothness", Range(0, 1)) = 0.24
     }
@@ -50,8 +49,6 @@ Shader "MinatoTag/TokyoRoad"
             SAMPLER(sampler_BaseMap);
             TEXTURE2D(_RoadDataMap);
             SAMPLER(sampler_RoadDataMap);
-            TEXTURE2D(_RoadDirMap);
-            SAMPLER(sampler_RoadDirMap);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -79,89 +76,48 @@ Shader "MinatoTag/TokyoRoad"
 
                 float2 dataUV = saturate(float2((input.positionWS.x + 900.0) / 1800.0, (input.positionWS.z + 900.0) / 2000.0));
                 float4 rd = SAMPLE_TEXTURE2D(_RoadDataMap, sampler_RoadDataMap, dataUV);
-                float4 rdir = SAMPLE_TEXTURE2D(_RoadDirMap, sampler_RoadDirMap, dataUV);
 
-                float distCurb = rd.r * 16.0;
-                float halfWidth = max(2.2, rd.g * 16.0);
-                float crosswalkW = rd.b;
+                float distCurb = rd.r * 10.0;
+                float halfWidth = max(2.0, rd.g * 12.0);
+                float centerLine = rd.b;
 
-                float c2 = rdir.r * 2.0 - 1.0;
-                float s2 = rdir.g * 2.0 - 1.0;
-                float ang = 0.5 * atan2(s2, c2);
-
-                float2 dir = float2(cos(ang), sin(ang));
-                float2 perp = float2(-dir.y, dir.x);
-                float along = dot(input.positionWS.xz, dir);
-                float across = dot(input.positionWS.xz, perp);
-
-                // Clean daylight sunlit Tokyo asphalt (Linear)
+                // Bright clean daylight slate-gray Tokyo asphalt (Linear)
                 half texLuma = dot(texCol, half3(0.3, 0.59, 0.11));
-                half grain = lerp(0.84h, 1.16h, texLuma);
-                half3 asphaltCol = half3(0.11, 0.12, 0.145) * grain;
+                half grain = lerp(0.88h, 1.12h, texLuma);
+                half3 asphaltCol = half3(0.14, 0.15, 0.175) * grain;
                 half smooth = _Smoothness;
 
-                // Smooth sunlit Tokyo tiled sidewalk along real outer curb edges (distCurb < 1.50m)
-                half sideMask = (halfWidth > 2.6) ? (1.0h - (half)smoothstep(1.30, 1.58, distCurb)) : 0.0h;
-                float2 tileF = frac(input.positionWS.xz / 1.4);
+                // Smooth sunlit concrete sidewalk along wide street outer edges (distCurb < 1.35m)
+                half sideMask = (halfWidth > 2.7) ? (1.0h - (half)smoothstep(1.22, 1.44, distCurb)) : 0.0h;
+                float2 tileF = frac(input.positionWS.xz / 1.5);
                 half tileLine = (half)(smoothstep(0.0, 0.05, tileF.x) * smoothstep(0.0, 0.05, tileF.y));
-                half3 sidewalkCol = half3(0.42, 0.44, 0.47) * lerp(0.88h, 1.03h, tileLine) * lerp(0.95h, 1.05h, texLuma);
+                half3 sidewalkCol = half3(0.43, 0.45, 0.48) * lerp(0.90h, 1.03h, tileLine) * lerp(0.95h, 1.04h, texLuma);
 
-                // Yellow tactile paving strip (Tenji blocks) along sidewalk
-                half tenjiMask = (half)(smoothstep(0.56, 0.72, distCurb) * (1.0 - smoothstep(0.96, 1.12, distCurb)));
-                sidewalkCol = lerp(sidewalkCol, half3(0.82, 0.54, 0.04), tenjiMask * 0.90h);
+                // Smooth continuous yellow tactile paving strip (Tenji blocks) along sidewalk
+                half tenjiMask = (half)(smoothstep(0.50, 0.62, distCurb) * (1.0 - smoothstep(0.84, 0.96, distCurb)));
+                sidewalkCol = lerp(sidewalkCol, half3(0.82, 0.55, 0.04), tenjiMask * 0.88h);
 
                 // Raised concrete curb border
-                half curbMask = (half)(smoothstep(1.22, 1.32, distCurb) * (1.0 - smoothstep(1.48, 1.60, distCurb)));
-                sidewalkCol = lerp(sidewalkCol, half3(0.60, 0.62, 0.65), curbMask);
+                half curbMask = (half)(smoothstep(1.16, 1.24, distCurb) * (1.0 - smoothstep(1.36, 1.45, distCurb)));
+                sidewalkCol = lerp(sidewalkCol, half3(0.58, 0.60, 0.63), curbMask);
 
                 half3 roadCol = asphaltCol;
 
                 // Narrow Tokyo side-street green pedestrian strip
                 if (halfWidth < 3.4)
                 {
-                    half greenMask = (half)(smoothstep(0.08, 0.20, distCurb) * (1.0 - smoothstep(0.75, 0.90, distCurb)));
-                    roadCol = lerp(roadCol, half3(0.06, 0.36, 0.14), greenMask * 0.90h);
+                    half greenMask = (half)(smoothstep(0.08, 0.22, distCurb) * (1.0 - smoothstep(0.68, 0.82, distCurb)));
+                    roadCol = lerp(roadCol, half3(0.07, 0.36, 0.15), greenMask * 0.85h);
                 }
 
-                // White shoulder edge line
-                float lineStart = (halfWidth < 3.4) ? 0.90 : 1.65;
-                half shoulderMask = (half)(smoothstep(lineStart, lineStart + 0.08, distCurb) * (1.0 - smoothstep(lineStart + 0.24, lineStart + 0.32, distCurb)));
-                roadCol = lerp(roadCol, half3(0.82, 0.84, 0.87), shoulderMask * 0.92h);
+                // Crisp continuous white shoulder line along roadway edge
+                float lineStart = (halfWidth < 3.4) ? 0.82 : 1.52;
+                half shoulderMask = (half)(smoothstep(lineStart, lineStart + 0.07, distCurb) * (1.0 - smoothstep(lineStart + 0.18, lineStart + 0.26, distCurb)));
+                roadCol = lerp(roadCol, half3(0.80, 0.82, 0.85), shoulderMask * 0.90h);
 
-                // Snap street angle to 22.5deg locally for razor-sharp straight zebra stripes & dashes
-                float snapAng = round(ang / 0.392699) * 0.392699;
-                float2 snapDir = float2(cos(snapAng), sin(snapAng));
-                float2 snapPerp = float2(-snapDir.y, snapDir.x);
-                float snapAlong = dot(input.positionWS.xz, snapDir);
-                float snapAcross = dot(input.positionWS.xz, snapPerp);
-
-                // Intersection zebra crosswalk stripes (tight corner band)
-                if (crosswalkW > 0.72 && distCurb > 2.05)
-                {
-                    float zebraPhase = frac(snapAcross / 1.05);
-                    half bar = (half)(smoothstep(0.08, 0.14, zebraPhase) * (1.0 - smoothstep(0.48, 0.54, zebraPhase)));
-                    half cwFade = (half)smoothstep(0.72, 0.92, crosswalkW);
-                    roadCol = lerp(roadCol, half3(0.84, 0.86, 0.89), bar * cwFade * 0.92h);
-                }
-                else
-                {
-                    // Tokyo amber-orange center line on wider streets & avenues
-                    if (halfWidth > 3.8)
-                    {
-                        float centerDist = abs(distCurb - halfWidth);
-                        half centerMask = 1.0h - (half)smoothstep(0.14, 0.28, centerDist);
-                        roadCol = lerp(roadCol, half3(0.90, 0.40, 0.01), centerMask * 0.96h);
-                    }
-                    // Dashed white lane dividers on wide avenues
-                    if (halfWidth > 6.2)
-                    {
-                        float laneDist = abs(abs(distCurb - halfWidth) - 3.3);
-                        half laneLine = 1.0h - (half)smoothstep(0.10, 0.20, laneDist);
-                        float dashPhase = frac(snapAlong / 8.0);
-                        half dash = (half)(smoothstep(0.0, 0.05, dashPhase) * (1.0 - smoothstep(0.45, 0.50, dashPhase)));
-                        roadCol = lerp(roadCol, half3(0.82, 0.84, 0.87), laneLine * dash * 0.92h);
-                    }
-                }
+                // Smooth continuous Tokyo orange center line from medial-axis ridge (no crosswalk bars!)
+                half centerMask = (half)smoothstep(0.42, 0.74, centerLine);
+                roadCol = lerp(roadCol, half3(0.88, 0.42, 0.02), centerMask * 0.94h);
 
                 half3 albedo = lerp(roadCol, sidewalkCol, sideMask) * _BaseColor.rgb;
                 smooth = lerp(smooth, 0.14h, sideMask);
@@ -169,9 +125,9 @@ Shader "MinatoTag/TokyoRoad"
                 float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
                 Light mainLight = GetMainLight(shadowCoord);
                 half ndotl = saturate(dot(nWS, mainLight.direction));
-                half shadow = lerp(0.54h, 1.0h, mainLight.shadowAttenuation);
-                half3 ambient = SampleSH(nWS) * 0.42h;
-                half3 direct = mainLight.color * (ndotl * shadow * 0.42h);
+                half shadow = lerp(0.56h, 1.0h, mainLight.shadowAttenuation);
+                half3 ambient = SampleSH(nWS) * 0.44h;
+                half3 direct = mainLight.color * (ndotl * shadow * 0.44h);
 
                 half3 color = albedo * (ambient + direct);
                 color = MixFog(color, input.fogFactor);

@@ -209,7 +209,7 @@ namespace MinatoTag
                 {
                     float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 11f);
                     _oniPillBg.color = Color.Lerp(new Color(0.88f, 0.14f, 0.16f, 0.94f), new Color(1.0f, 0.32f, 0.20f, 0.96f), pulse);
-                    if (_dangerEdgeFrame != null) _dangerEdgeFrame.color = new Color(1f, 0.15f, 0.15f, 0.16f * pulse);
+                    if (_dangerEdgeFrame != null) _dangerEdgeFrame.color = new Color(1f, 0.15f, 0.15f, 0.06f * pulse);
                     if (gm.State == TagGameManager.GameState.Playing && ProceduralSFX.Instance != null)
                     {
                         ProceduralSFX.Instance.PlayOniAlert();
