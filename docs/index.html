@@ -8,7 +8,8 @@
     <meta name="theme-color" content="#1E88E5">
     <title>MINATO TAG - 港区鬼ごっこ</title>
     <link rel="shortcut icon" href="TemplateData/favicon.ico">
-    <link rel="stylesheet" href="TemplateData/style.css?v=20261202-3">
+    <link rel="stylesheet" href="TemplateData/style.css?v=20261202-4">
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   </head>
   <body>
     <div id="unity-container" class="unity-mobile">
@@ -33,6 +34,229 @@
       const loadingContainer = document.querySelector("#unity-loading-container");
       const progressBarFull = document.querySelector("#unity-progress-bar-full");
       const loadingPercent = document.querySelector("#loading-percent");
+      let unityInst = null;
+
+      window.MinatoP2P = (function () {
+        const ICE_CONFIG = {
+          iceServers: [
+            { urls: "stun:stun.l.google.com:19302" },
+            { urls: "stun:stun1.l.google.com:19302" }
+          ]
+        };
+        const MAX_GUESTS = 3; // Max 4 players total (Host + 3 Guests)
+        let peer = null;
+        let isHost = false;
+        let roomCode = "";
+        let myId = "";
+        let hostConn = null;
+        const guests = new Map();
+
+        function sendToUnity(method, arg) {
+          try {
+            if (unityInst) {
+              unityInst.SendMessage("GameManager", method, String(arg == null ? "" : arg));
+            }
+          } catch (e) {
+            console.warn("MinatoP2P SendMessage failed:", method, e);
+          }
+        }
+
+        function broadcastRoster() {
+          if (!isHost || !myId) return;
+          const peers = [myId];
+          guests.forEach(function (conn, pid) {
+            if (conn && conn.open) peers.push(pid);
+          });
+          sendToUnity("OnP2PRoster", JSON.stringify({ peers: peers, hostId: myId }));
+          const pkt = JSON.stringify({ type: "ROSTER", peers: peers, hostId: myId });
+          guests.forEach(function (conn) {
+            if (conn && conn.open) {
+              try { conn.send(pkt); } catch (e) {}
+            }
+          });
+        }
+
+        function cleanup(silent) {
+          try {
+            guests.forEach(function (conn) {
+              try { conn.close(); } catch (e) {}
+            });
+            guests.clear();
+            if (hostConn) {
+              try { hostConn.close(); } catch (e) {}
+              hostConn = null;
+            }
+            if (peer) {
+              try { peer.destroy(); } catch (e) {}
+              peer = null;
+            }
+          } catch (e) {
+            if (!silent) console.warn(e);
+          }
+          isHost = false;
+          roomCode = "";
+          myId = "";
+        }
+
+        return {
+          isSupported: function () {
+            return Boolean(window.Peer && (window.RTCPeerConnection || window.webkitRTCPeerConnection));
+          },
+
+          createRoom: function (code) {
+            cleanup(true);
+            if (!window.Peer) {
+              sendToUnity("OnP2PError", "PeerJS library not loaded");
+              return;
+            }
+            code = String(code || "").trim().toUpperCase();
+            roomCode = code;
+            isHost = true;
+            try {
+              peer = new window.Peer("minatotag-" + code, { config: ICE_CONFIG });
+            } catch (e) {
+              sendToUnity("OnP2PError", String(e));
+              return;
+            }
+
+            peer.on("open", function (id) {
+              myId = id;
+              sendToUnity("OnP2POpened", JSON.stringify({ id: myId, room: code, host: true }));
+              broadcastRoster();
+            });
+
+            peer.on("connection", function (conn) {
+              if (!conn) return;
+              if (guests.size >= MAX_GUESTS) {
+                conn.on("open", function () {
+                  try { conn.send(JSON.stringify({ type: "FULL" })); } catch (e) {}
+                  setTimeout(function () { try { conn.close(); } catch (e) {} }, 150);
+                });
+                return;
+              }
+              guests.set(conn.peer, conn);
+              conn.on("open", function () {
+                broadcastRoster();
+              });
+              conn.on("data", function (data) {
+                const raw = typeof data === "string" ? data : JSON.stringify(data);
+                guests.forEach(function (otherConn, otherId) {
+                  if (otherId !== conn.peer && otherConn && otherConn.open) {
+                    try { otherConn.send(raw); } catch (e) {}
+                  }
+                });
+                sendToUnity("OnP2PMessage", raw);
+              });
+              conn.on("close", function () {
+                guests.delete(conn.peer);
+                broadcastRoster();
+              });
+              conn.on("error", function () {
+                guests.delete(conn.peer);
+                broadcastRoster();
+              });
+            });
+
+            peer.on("error", function (err) {
+              const msg = (err && (err.type || err.message)) || String(err);
+              sendToUnity("OnP2PError", msg);
+            });
+          },
+
+          joinRoom: function (code) {
+            cleanup(true);
+            if (!window.Peer) {
+              sendToUnity("OnP2PError", "PeerJS library not loaded");
+              return;
+            }
+            code = String(code || "").trim().toUpperCase();
+            roomCode = code;
+            isHost = false;
+            try {
+              peer = new window.Peer(undefined, { config: ICE_CONFIG });
+            } catch (e) {
+              sendToUnity("OnP2PError", String(e));
+              return;
+            }
+
+            peer.on("open", function (id) {
+              myId = id;
+              hostConn = peer.connect("minatotag-" + code, { reliable: true });
+              hostConn.on("open", function () {
+                sendToUnity("OnP2POpened", JSON.stringify({ id: myId, room: code, host: false }));
+              });
+              hostConn.on("data", function (data) {
+                const raw = typeof data === "string" ? data : JSON.stringify(data);
+                let parsed = null;
+                try { parsed = JSON.parse(raw); } catch (e) {}
+                if (parsed && parsed.type === "ROSTER") {
+                  sendToUnity("OnP2PRoster", JSON.stringify({
+                    peers: parsed.peers || [],
+                    hostId: parsed.hostId || ""
+                  }));
+                } else if (parsed && parsed.type === "FULL") {
+                  sendToUnity("OnP2PError", "Room is full (4/4)");
+                  cleanup(true);
+                } else {
+                  sendToUnity("OnP2PMessage", raw);
+                }
+              });
+              hostConn.on("close", function () {
+                sendToUnity("OnP2PClosed", "Host closed room");
+                cleanup(true);
+              });
+              hostConn.on("error", function (err) {
+                const msg = (err && (err.type || err.message)) || String(err);
+                sendToUnity("OnP2PError", msg);
+              });
+            });
+
+            peer.on("error", function (err) {
+              const msg = (err && (err.type || err.message)) || String(err);
+              sendToUnity("OnP2PError", msg);
+            });
+          },
+
+          send: function (json) {
+            if (isHost) {
+              guests.forEach(function (conn) {
+                if (conn && conn.open) {
+                  try { conn.send(json); } catch (e) {}
+                }
+              });
+            } else if (hostConn && hostConn.open) {
+              try { hostConn.send(json); } catch (e) {}
+            }
+          },
+
+          leave: function () {
+            cleanup(false);
+          },
+
+          promptRoomCode: function () {
+            const val = window.prompt("4桁のルームコードを入力 (例: A7K2):", "");
+            if (val && val.trim()) {
+              sendToUnity("OnP2PRoomCodeEntered", val.trim().toUpperCase());
+            }
+          },
+
+          copyInviteUrl: function (code) {
+            const cleanCode = String(code || "").trim().toUpperCase();
+            const url = window.location.origin + window.location.pathname + "?room=" + encodeURIComponent(cleanCode);
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(url).catch(function () {
+                window.prompt("招待URLをコピーしてください:", url);
+              });
+            } else {
+              window.prompt("招待URLをコピーしてください:", url);
+            }
+          },
+
+          getUrlRoomCode: function () {
+            return new URLSearchParams(window.location.search).get("room") || "";
+          }
+        };
+      })();
 
       function unityShowBanner(msg, type) {
         const warningBanner = document.querySelector("#unity-warning");
@@ -55,7 +279,7 @@
       }
 
       const buildUrl = "Build";
-      const cacheBust = "?v=20261202-3";
+      const cacheBust = "?v=20261202-4";
       const loaderUrl = buildUrl + "/docs.loader.js" + cacheBust;
       const config = {
         arguments: [],
@@ -66,7 +290,7 @@
         fullscreenElementID: "unity-fullscreen-container",
         companyName: "DefaultCompany",
         productName: "Minato Tag",
-        productVersion: "0.2.2",
+        productVersion: "0.3.0",
         showBanner: unityShowBanner
       };
 
@@ -89,6 +313,8 @@
               loadingContainer.style.display = "none";
             }, 250);
           }
+        }).then(function (inst) {
+          unityInst = inst;
         }).catch(function (message) {
           alert(message);
         });
